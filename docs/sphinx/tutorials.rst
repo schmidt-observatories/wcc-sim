@@ -62,6 +62,12 @@ data. The rest each cover one topic.
        with offset and position angle, flux-conserving resampling,
        ``WCCObservation`` (PSF, wings, halo), exposures, ``simulate_image``,
        the FITS header and COMP table, and several components.
+   * - :doc:`notebooks/13_slitless_grating`
+     - Slitless grating spectroscopy, explained from the grating equation:
+       orders and where each wavelength lands, the blue and red halves, the
+       transition zone at the split, a noise check against the exposure time
+       calculator, a full-frame field, and the header cards an extraction
+       needs. See :doc:`user_guide/grating`.
 
 .. toctree::
    :maxdepth: 1
@@ -79,3 +85,4 @@ data. The rest each cover one topic.
    notebooks/10_plotting
    notebooks/11_galaxies_phangs
    notebooks/12_image_sources
+   notebooks/13_slitless_grating

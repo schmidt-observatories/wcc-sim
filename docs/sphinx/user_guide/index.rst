@@ -14,6 +14,7 @@ which gives the exact signatures and docstrings.
    psf
    scatter
    galaxies
+   grating
    noise
    output
    plotting

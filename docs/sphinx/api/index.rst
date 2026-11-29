@@ -16,6 +16,7 @@ Top-level public API
    :nosignatures:
 
    simulate_field
+   simulate_grating_field
    SimulatedField
 
 Modules
@@ -35,6 +36,7 @@ Modules
    scatter
    render
    extended
+   grating
    phangs
    detectors
    wcsutil

@@ -157,6 +157,43 @@ def _validate_inputs(
         )
 
 
+def _placed_catalog(catalog, wcs):
+    """(catalog, xs, ys): rows that project onto the frame's tangent plane and have a G
+    magnitude, with their pixel positions; the others are dropped with a warning."""
+    xs = ys = np.array([])
+    if len(catalog):
+        xs, ys = wcs.world_to_pixel_values(
+            np.asarray(catalog["ra"], dtype=float),
+            np.asarray(catalog["dec"], dtype=float),
+        )
+        xs, ys = np.atleast_1d(xs), np.atleast_1d(ys)
+        projected = np.isfinite(xs) & np.isfinite(ys)
+        if not projected.all():
+            # Non-finite coordinates, or a user-catalog star more than 90 deg
+            # from the pointing: there is no tangent-plane position to draw.
+            warnings.warn(
+                f"dropping {int((~projected).sum())} catalog row(s) that do not "
+                "project onto the tangent plane (non-finite coordinates or more "
+                "than 90 deg from the pointing)",
+                UserWarning,
+            )
+            catalog = catalog[projected]
+            xs, ys = xs[projected], ys[projected]
+    if len(catalog):
+        has_g = np.isfinite(column_floats(catalog, "phot_g_mean_mag"))
+        if not has_g.all():
+            # A masked or NaN G has no count rate; it must not become a
+            # NaN stamp or, worse, read the value under the mask.
+            warnings.warn(
+                f"dropping {int((~has_g).sum())} catalog row(s) without a "
+                "G magnitude (masked or non-finite)",
+                UserWarning,
+            )
+            catalog = catalog[has_g]
+            xs, ys = xs[has_g], ys[has_g]
+    return catalog, xs, ys
+
+
 def simulate_field(
     ra,
     dec,
@@ -287,36 +324,7 @@ def simulate_field(
         )
     catalog = catalog.copy()
 
-    if len(catalog):
-        xs, ys = wcs.world_to_pixel_values(
-            np.asarray(catalog["ra"], dtype=float),
-            np.asarray(catalog["dec"], dtype=float),
-        )
-        xs, ys = np.atleast_1d(xs), np.atleast_1d(ys)
-        projected = np.isfinite(xs) & np.isfinite(ys)
-        if not projected.all():
-            # Non-finite coordinates, or a user-catalog star more than 90 deg
-            # from the pointing: there is no tangent-plane position to draw.
-            warnings.warn(
-                f"dropping {int((~projected).sum())} catalog row(s) that do not "
-                "project onto the tangent plane (non-finite coordinates or more "
-                "than 90 deg from the pointing)",
-                UserWarning,
-            )
-            catalog = catalog[projected]
-            xs, ys = xs[projected], ys[projected]
-    if len(catalog):
-        has_g = np.isfinite(column_floats(catalog, "phot_g_mean_mag"))
-        if not has_g.all():
-            # A masked or NaN G has no count rate; it must not become a
-            # NaN stamp or, worse, read the value under the mask.
-            warnings.warn(
-                f"dropping {int((~has_g).sum())} catalog row(s) without a "
-                "G magnitude (masked or non-finite)",
-                UserWarning,
-            )
-            catalog = catalog[has_g]
-            xs, ys = xs[has_g], ys[has_g]
+    catalog, xs, ys = _placed_catalog(catalog, wcs)
     if len(catalog):
         rates, spts = rates_for_catalog(catalog, sensorfilter)
         fallback = color_fallback(catalog)
@@ -324,8 +332,6 @@ def simulate_field(
         rates = np.array([])
         spts = np.array([], dtype=str)
         fallback = np.array([], dtype=bool)
-        xs = np.array([])
-        ys = np.array([])
 
     n_stamp = stamp_npix if stamp_npix is not None else DEFAULT_STAMP[focus]
     psf_os = render_oversampled_psf(

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `wcc_sim.simulate_grating_field` (module `wcc_sim.grating`): full-frame slitless
+  grating images of a Gaia field on the IMX455 or the HWK4123, built on
+  `wcc_etc.grating` (under development there; the design is provisional). The blue
+  half (350-700 nm) is left of the split column and disperses along +x, the red half
+  (600-1100 nm) is right of it and disperses along +y. A star closer to the split
+  than the beam radius on the grating (620 px on the IMX455) gets both spectra, each
+  scaled by the fraction of its beam on that half; the sky rate changes across the
+  split the same way. One dispersed template per spectral type and half, scaled by
+  G. New header cards GRATING, GRSPLITX, GRBEAMR, GRDISP, GRORDERS, SKYBLUE, SKYRED
+  and CAT column `blue_fraction`. Needs wcc_etc >= 0.1.2.
 - Memory guard for image simulations (part of #57): before resampling,
   `WCCObservation.memory_estimate()` estimates peak memory usage during
   resampling and PSF convolution (depends on the PSF stamp size) conservatively.
