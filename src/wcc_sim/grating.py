@@ -153,7 +153,10 @@ def simulate_grating_field(
     """Simulate one slitless-grating exposure of the Gaia field at (ra, dec) -> SimulatedField.
 
     Under development (the grating design is provisional). See the module
-    docstring for the layout and what is not modelled.
+    docstring for the layout and what is not modelled. The arguments not listed
+    below (exptime, n_reads, pa, mag_limit, add_noise, seed, output, catalog,
+    shape, cache_dir, write_clean, gain_mode, offset_arcsec) are those of
+    simulate_field.
 
     Parameters
     ----------
@@ -161,9 +164,6 @@ def simulate_grating_field(
         Pointing [deg, ICRS], the array centre (before `offset_arcsec`).
     sensor : str, default "zwo"
         "zwo" (Sony IMX455) or "qcmos" (HWK4123).
-    exptime, n_reads, pa, mag_limit, add_noise, seed, output, catalog, shape,
-    cache_dir, write_clean, gain_mode, offset_arcsec
-        As in simulate_field.
     oversample : int, default 5
         Fine pixels per detector pixel of the templates (positive, odd); stars are
         placed to 1 / (2 oversample) px.
