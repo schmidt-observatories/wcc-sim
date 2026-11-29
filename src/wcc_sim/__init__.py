@@ -30,5 +30,6 @@ from .extended import GalSimComponent, ImageComponent, SersicComponent  # noqa: 
 from .pipeline import SimulatedField, simulate_field  # noqa: E402,F401
 from .detectors import detector_frame  # noqa: E402,F401
 from .imagesim import simulate_image  # noqa: E402,F401
+from .grating import simulate_grating_field  # noqa: E402,F401
 from .imagesource import SkyImageComponent  # noqa: E402,F401
 from .observation import MemoryLimitError, WCCObservation  # noqa: E402,F401

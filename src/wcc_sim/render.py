@@ -238,11 +238,14 @@ def star_saturated(satmask, x, y, radius=32):
     return bool(satmask[y_lo:y_hi, x_lo:x_hi].any())
 
 
-def add_noise_and_digitize(image_sources_e, sim, exptime, n_reads, rng, add_noise=True):
+def add_noise_and_digitize(image_sources_e, sim, exptime, n_reads, rng, add_noise=True,
+                           sky=None):
     """Apply sky+dark, per-frame saturation, Poisson + read noise, ADU conversion.
 
     ETC semantics (wcc_etc.simulation): read-noise variance scales with
-    n_reads; saturation is evaluated on the per-frame expectation.
+    n_reads; saturation is evaluated on the per-frame expectation. `sky`
+    [e-/s/pix, scalar or array broadcastable to the image] replaces the sky rate
+    of `sim` (the grating sky differs between the two halves).
     """
     n_reads = int(n_reads)
     if n_reads < 1:
@@ -252,9 +255,11 @@ def add_noise_and_digitize(image_sources_e, sim, exptime, n_reads, rng, add_nois
     read_noise = float(sensor.read_noise.value)
     adc_max = float(sensor.adc_max.to(u.ct).value)
     bias = float(sensor.bias_level.to(u.ct).value)
-    sky, dark = sky_and_dark_rates(sim)
+    sim_sky, dark = sky_and_dark_rates(sim)
+    if sky is None:
+        sky = sim_sky
 
-    image_clean = image_sources_e + np.float32((sky + dark) * exptime)
+    image_clean = image_sources_e + np.asarray((sky + dark) * exptime, dtype=np.float32)
 
     per_frame = image_clean / n_reads
     satmask = saturation_mask_from_image_e(sensor, per_frame)

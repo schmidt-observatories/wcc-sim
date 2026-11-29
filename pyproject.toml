@@ -14,7 +14,7 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    "wcc_etc>=0.1.0",      # instrument model; public io names since 0.1.0
+    "wcc_etc>=0.1.2",      # instrument model; grating rate_image(oversample=) since 0.1.2
     "numpy>=1.24",
     "scipy>=1.10",
     "astropy>=5.3",

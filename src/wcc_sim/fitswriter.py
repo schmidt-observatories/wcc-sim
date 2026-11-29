@@ -66,6 +66,14 @@ _CARDS = {
     "flux_band": ("FLUXBAND", "[erg/s/cm2] total flux, FLUXFLAM x BANDWID"),
     "band_pivot_nm": ("BANDPIV", "[nm] pivot wavelength of SENSORF"),
     "band_width_nm": ("BANDWID", "[nm] top-hat-equivalent width of SENSORF"),
+    # slitless grating (simulate_grating_field)
+    "grating": ("GRATING", "slitless grating image (blue left, red right)"),
+    "grating_split_x": ("GRSPLITX", "[pix] column of the blue|red half boundary"),
+    "grating_beam_radius_px": ("GRBEAMR", "[pix] beam radius on the grating"),
+    "grating_dispersion_px_nm": ("GRDISP", "[pix/nm] 1st order: blue +x, red +y"),
+    "grating_orders": ("GRORDERS", "diffraction orders rendered"),
+    "sky_blue_e_s": ("SKYBLUE", "[e-/s/pix] sky rate behind the blue half"),
+    "sky_red_e_s": ("SKYRED", "[e-/s/pix] sky rate behind the red half"),
 }
 
 
