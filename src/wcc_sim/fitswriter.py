@@ -74,6 +74,7 @@ _CARDS = {
     "grating_orders": ("GRORDERS", "diffraction orders rendered"),
     "sky_blue_e_s": ("SKYBLUE", "[e-/s/pix] sky rate behind the blue half"),
     "sky_red_e_s": ("SKYRED", "[e-/s/pix] sky rate behind the red half"),
+    "scatter_index": ("SCATIDX", "halo ~ (lambda/450nm)**-index; 'table': vs radius"),
 }
 
 

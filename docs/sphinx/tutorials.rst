@@ -63,11 +63,19 @@ data. The rest each cover one topic.
        ``WCCObservation`` (PSF, wings, halo), exposures, ``simulate_image``,
        the FITS header and COMP table, and several components.
    * - :doc:`notebooks/13_slitless_grating`
-     - Slitless grating spectroscopy, explained from the grating equation:
+     - *Under development; parameters and results are provisional.* Slitless
+       grating spectroscopy, explained from the grating equation:
        orders and where each wavelength lands, the blue and red halves, the
        transition zone at the split, a noise check against the exposure time
        calculator, a full-frame field, and the header cards an extraction
        needs. See :doc:`user_guide/grating`.
+   * - :doc:`notebooks/14_grating_scattered_light`
+     - *Under development; parameters and results are provisional.* Scattered
+       light behind the grating: core, diffraction wing and halo;
+       why the wing and halo are dispersed; how they compare with the sky and
+       what they cost a faint neighbour; a star in one half lighting the
+       other; ``scatter_index``; and how the far field is computed on nested
+       grids, checked against the direct sum.
 
 .. toctree::
    :maxdepth: 1
@@ -86,3 +94,4 @@ data. The rest each cover one topic.
    notebooks/11_galaxies_phangs
    notebooks/12_image_sources
    notebooks/13_slitless_grating
+   notebooks/14_grating_scattered_light

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Slitless grating: PSF wings and in-field scattered light. `simulate_grating_field`
+  now continues each star beyond the 65 px PSF stamp of its template with the
+  diffraction wing and the scattered-light halo of `wcc_sim.scatter` (`wings`,
+  `scatter`, `scatter_fraction`, `wing_floor_sigma`, as in `simulate_field`; both on by
+  default). The wing and halo are dispersed like the star, and the light at a pixel is
+  that of the grating half in front of the pixel, so a bright star in the blue half
+  throws a halo of its 600-1100 nm light into the red half. New `scatter_index` makes
+  the halo scale as (lambda / 450 nm) ** -index, with one index or an index per radius;
+  the default 0 uses the 450 nm halo at all wavelengths. New header card SCATIDX; the
+  cards WINGS, SCATTER, SCATFRAC, SCATNORM, SCATFILE, SCATRCH, WINGA, WINGC and WINGFLR
+  are now written for grating images.
+- New module `wcc_sim.farfield`: the far field of many point sources with a smooth
+  radial profile, on nested coarse grids. A full IMX455 frame takes about 5 s whatever
+  the number of stars and agrees with the direct sum to 0.2%.
+
 - `wcc_sim.simulate_grating_field` (module `wcc_sim.grating`): full-frame slitless
   grating images of a Gaia field on the IMX455 or the HWK4123, built on
   `wcc_etc.grating` (under development there; the design is provisional). The blue
