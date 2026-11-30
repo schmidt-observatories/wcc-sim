@@ -13,7 +13,8 @@ RA0, DEC0 = 10.0, 20.0
 SHAPE = (601, 601)          # star at pixel (y, x) = (300, 300)
 T = 10.0
 FAR = 1e6                   # split_x far right: the whole frame is behind the blue half
-KW = dict(shape=SHAPE, exptime=T, add_noise=False, oversample=3)
+# wings=False: the templates alone, as the ETC draws a star (the far field has its own tests)
+KW = dict(shape=SHAPE, exptime=T, add_noise=False, oversample=3, wings=False)
 
 
 def star(dra_px=0.0, ddec_px=0.0, g=14.0):

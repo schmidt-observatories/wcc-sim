@@ -37,6 +37,7 @@ Modules
    render
    extended
    grating
+   farfield
    phangs
    detectors
    wcsutil
