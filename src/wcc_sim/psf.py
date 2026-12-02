@@ -1,15 +1,23 @@
-"""Render the WCC PSF (in-focus Airy or 1/2-wave defocus) on an oversampled grid.
+"""Render a wcc_etc PSF on wcc-sim's oversampled grid.
 
-wcc_etc PSFSource.render(ctx) returns a detector-sampled PSF; we get an
-oversampled one by describing a finer detector to the context (pixel size and
-plate scale divided by `oversample`, npix multiplied by it). Jitter blur is
+A PSF is any wcc_etc PSFSource (AiryPSF, DefocusPSF, CustomPSF,
+PolychromaticPSF, ...): its render(ctx) returns a detector-sampled PSF; we get
+an oversampled one by describing a finer detector to the context (pixel size
+and plate scale divided by `oversample`, npix multiplied by it). Jitter blur is
 applied by wcc_etc at the fine plate scale.
+
+The sensorfilter's own PSF is wcc_etc's `sim.default_psf` (set by
+Simulation.from_sensorfilter: Airy, or the Huygens defocus PSF of a
+permanently defocused sensor). The few properties wcc-sim needs are derived
+from the PSF object (default_stamp, has_wavelength_model, psf_focus). The
+focus route (make_psf_source, render_oversampled_psf) is kept until focus= is
+dropped.
 """
 
 import numpy as np
 from scipy.ndimage import shift as _nd_shift
 from wcc_etc import DEFOCUS_1WAVE_PATH, DEFOCUS_2WAVE_PATH, AiryPSF, DefocusPSF
-from wcc_etc.psfsim import DetectorPSFContext
+from wcc_etc.psfsim import DetectorPSFContext, PSFSource
 
 # Detector-pixel stamp sizes (odd). Defocus Huygens data spans ~272 IMX px.
 # The in-focus Airy PSF needs ~129 px to hold >=99.5% of the (jitter-blurred)
@@ -25,6 +33,60 @@ def make_psf_source(focus):
     if focus == 2:
         return DefocusPSF(DEFOCUS_2WAVE_PATH)
     raise ValueError(f"focus must be 0, 1, or 2 (waves of defocus), got {focus!r}")
+
+
+def resolve_psf(sim, focus=None, psf=None, *, sensorfilter=None):
+    """The PSF of an entry point: psf=, else focus=, else sim.default_psf.
+
+    `focus` and `psf` are mutually exclusive. `psf` is any wcc_etc PSFSource;
+    if it names a sensorfilter (attribute `sensorfilter`) it must be the
+    frame's (check_psf_for).
+    """
+    if psf is not None and focus is not None:
+        raise ValueError("give either focus= or psf=, not both")
+    if psf is not None:
+        if not isinstance(psf, PSFSource):
+            raise TypeError(f"psf must be a wcc_etc PSFSource, got {type(psf).__name__}")
+        check_psf_for(psf, sensorfilter)
+        return psf
+    if focus is not None:
+        return make_psf_source(focus)
+    return sim.default_psf
+
+
+def check_psf_for(psf, sensorfilter):
+    """ValueError if the PSF was made for another sensorfilter than the frame's.
+
+    A PSF product for one sensorfilter (e.g. a WFE product for zwo:halpha2)
+    would otherwise be rescaled silently with the wrong reference wavelength
+    on another one. PSFs without the attribute `sensorfilter` pass.
+    """
+    sf = getattr(psf, "sensorfilter", None)
+    if sf is not None and sensorfilter is not None and sf != sensorfilter:
+        raise ValueError(f"PSF is for sensorfilter {sf!r}, frame is {sensorfilter!r}")
+
+
+def default_stamp(psf):
+    """Default stamp [detector px]: 257 for a DefocusPSF, else 129."""
+    return DEFAULT_STAMP[2] if isinstance(psf, DefocusPSF) else DEFAULT_STAMP[0]
+
+
+def has_wavelength_model(psf):
+    """True if the PSF follows ctx.wavelength_m: AiryPSF, or wavelength_scaling "waves".
+
+    DefocusPSF ("despace"), "none" and PolychromaticPSF (its own wavelengths)
+    give the same PSF at every wavelength: no per-wavelength weighting.
+    """
+    return isinstance(psf, AiryPSF) or getattr(psf, "wavelength_scaling", None) == "waves"
+
+
+def psf_focus(psf):
+    """Focus [waves] of a PSF for the metadata (FOCUS card): DefocusPSF.defocus_waves, else 0."""
+    if isinstance(psf, DefocusPSF):
+        if psf.defocus_waves is None:
+            raise ValueError(f"{psf.path}: DefocusPSF without defocus_waves, focus unknown")
+        return int(round(psf.defocus_waves))
+    return 0
 
 
 def centroid_offset(psf):
@@ -55,19 +117,19 @@ def recenter_on_centroid(psf):
     return out / out.sum()
 
 
-def render_oversampled_psf(
-    sim, focus, oversample=11, stamp_npix=None, jitter_sigma_mas=None,
-    wavelength_m=None,
-):
+def render_psf(sim, psf, oversample=11, stamp_npix=None, jitter_sigma_mas=None,
+               wavelength_m=None):
     """Normalized PSF on a (stamp_npix*oversample)^2 fine grid, centered.
 
-    `wavelength_m` overrides the sensor central wavelength (Airy path only;
-    DefocusPSF is a fixed Huygens image and ignores wavelength). Defocus
-    PSFs are recentred on their flux centroid (see recenter_on_centroid).
+    `psf` is any wcc_etc PSFSource. `stamp_npix` defaults to default_stamp(psf).
+    `wavelength_m` overrides the sensor central wavelength (used only by PSFs
+    with a wavelength model, see has_wavelength_model). A DefocusPSF is
+    recentred on its flux centroid (see recenter_on_centroid).
+
+    Usage: ``render_psf(sim, sim.default_psf, oversample=11)``.
     """
-    source = make_psf_source(focus)
     if stamp_npix is None:
-        stamp_npix = DEFAULT_STAMP[focus]
+        stamp_npix = default_stamp(psf)
     if stamp_npix % 2 == 0:
         raise ValueError(f"stamp_npix must be odd, got {stamp_npix}")
     sensor, telescope = sim.sensor, sim.telescope
@@ -91,7 +153,24 @@ def render_oversampled_psf(
         jitter_sigma_mas=jitter_sigma_mas,
         oversample=3,  # internal supersampling of the fine grid (Airy path)
     )
-    psf = source.render(ctx)
-    if focus != 0:
-        psf = recenter_on_centroid(psf)
-    return psf
+    out = psf.render(ctx)
+    if isinstance(psf, DefocusPSF):
+        out = recenter_on_centroid(out)
+    return out
+
+
+def render_oversampled_psf(
+    sim, focus, oversample=11, stamp_npix=None, jitter_sigma_mas=None,
+    wavelength_m=None,
+):
+    """Normalized PSF on a (stamp_npix*oversample)^2 fine grid, centered.
+
+    `wavelength_m` overrides the sensor central wavelength (Airy path only;
+    DefocusPSF is a fixed Huygens image and ignores wavelength). Defocus
+    PSFs are recentred on their flux centroid (see recenter_on_centroid).
+    The focus route of render_psf, kept for wcc_phot and older callers.
+    """
+    return render_psf(
+        sim, make_psf_source(focus), oversample=oversample, stamp_npix=stamp_npix,
+        jitter_sigma_mas=jitter_sigma_mas, wavelength_m=wavelength_m,
+    )
