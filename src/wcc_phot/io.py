@@ -45,9 +45,14 @@ def _electrons(adu, meta):
     return (np.asarray(adu, dtype=float) - meta["bias"]) * float(meta["gain"])
 
 
+# optional: absent in files written before the PSF was recorded (then None)
+_OPTIONAL_CARDS = {"psf_source": "PSFSRC", "psf_key": "PSFKEY"}
+
+
 def _meta_from_params(params):
     meta = {key: params[key] for key in _META_CARDS}
     meta["bias"] = float(params.get("bias", 0.0))
+    meta.update({key: params.get(key) for key in _OPTIONAL_CARDS})
     return meta
 
 
@@ -59,6 +64,7 @@ def _meta_from_header(header):
             f"missing header card {err} — is this a wcc-sim FITS file?"
         ) from None
     meta["bias"] = float(header.get("BIAS", 0.0))  # files written before BIAS
+    meta.update({key: header.get(card) for key, card in _OPTIONAL_CARDS.items()})
     return meta
 
 

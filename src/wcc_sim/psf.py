@@ -9,10 +9,12 @@ applied by wcc_etc at the fine plate scale.
 The sensorfilter's own PSF is wcc_etc's `sim.default_psf` (set by
 Simulation.from_sensorfilter: Airy, or the Huygens defocus PSF of a
 permanently defocused sensor). The few properties wcc-sim needs are derived
-from the PSF object (default_stamp, has_wavelength_model, psf_focus). The
+from the PSF object (default_stamp, has_wavelength_model, psf_focus, psf_key). The
 focus route (make_psf_source, render_oversampled_psf) is kept until focus= is
 dropped.
 """
+
+import os
 
 import numpy as np
 from scipy.ndimage import shift as _nd_shift
@@ -87,6 +89,28 @@ def psf_focus(psf):
             raise ValueError(f"{psf.path}: DefocusPSF without defocus_waves, focus unknown")
         return int(round(psf.defocus_waves))
     return 0
+
+
+def psf_key(psf):
+    """Readable identity of a PSF for the metadata (PSFKEY card).
+
+    str(psf.cache_key()) with file paths reduced to their file name and numpy
+    scalars to Python numbers, so the key of a file-based PSF is the same on
+    every installation. Equal keys mean equal PSF parameters and data file.
+    A key holding an id() (a CustomPSF built from an array) is
+    valid only in the process that wrote it.
+
+    Usage: ``psf_key(make_psf_source(1))``.
+    """
+    def readable(v):
+        if isinstance(v, tuple):
+            return tuple(readable(x) for x in v)
+        if isinstance(v, np.generic):
+            return v.item()
+        if isinstance(v, os.PathLike) or (isinstance(v, str) and os.sep in v):
+            return os.path.basename(os.fspath(v))
+        return v
+    return str(readable(psf.cache_key()))
 
 
 def centroid_offset(psf):

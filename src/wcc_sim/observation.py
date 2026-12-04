@@ -25,7 +25,7 @@ from .detectors import get_geometry, make_base_simulation, saturation_level_e
 from .extended import MemoryEstimate
 from .fluxrate import band_fluxes, flux_to_rate
 from .pipeline import SimulatedField, _core_wing
-from .psf import DEFAULT_STAMP, render_oversampled_psf
+from .psf import default_stamp, psf_focus, psf_key, render_psf, resolve_psf
 from .render import (add_noise_and_digitize, bin_oversampled, render_peak_bytes,
                      render_subgrid, wing_blend)
 from .scatter import halo_for_sensorfilter
@@ -81,9 +81,17 @@ def _common(table, column):
 
 
 class WCCObservation:
-    """Extended sources observed with a placed WCC detector."""
+    """Extended sources observed with a placed WCC detector.
 
-    def __init__(self, components, frame, *, focus=None, jitter_sigma_mas=None,
+    The PSF is `psf` (any wcc_etc PSFSource: AiryPSF, DefocusPSF, CustomPSF, ...)
+    or, mutually exclusive with it, `focus` (0, 1 or 2 waves of defocus; to be
+    dropped in a later release); without either, the sensorfilter's own PSF
+    (`sim.default_psf`: Airy, or the Huygens defocus PSF of a defocused sensor).
+    The stamp size defaults to psf.default_stamp(psf); `self.focus` (FOCUS card)
+    is derived from the PSF.
+    """
+
+    def __init__(self, components, frame, *, focus=None, psf=None, jitter_sigma_mas=None,
                  wavelength_nm=None, stamp_npix=None, wings=True, scatter=True,
                  scatter_fraction=None, gain_mode=None, subgrid=None,
                  max_memory_gb=DEFAULT_MAX_MEMORY_GB):
@@ -101,8 +109,11 @@ class WCCObservation:
         self.max_memory_gb = max_memory_gb
         self.sim = make_base_simulation(frame.sensorfilter, gain_mode=gain_mode)
         self.geom = get_geometry(frame.sensorfilter, sim=self.sim)
-        self.focus = self.geom.default_focus if focus is None else int(focus)
-        self.stamp_npix = DEFAULT_STAMP[self.focus] if stamp_npix is None else stamp_npix
+        # the PSF object; `psf_source` because self.psf(k) is the rendered PSF
+        self.psf_source = resolve_psf(self.sim, None if focus is None else int(focus), psf,
+                                      sensorfilter=frame.sensorfilter)
+        self.focus = psf_focus(self.psf_source)
+        self.stamp_npix = default_stamp(self.psf_source) if stamp_npix is None else stamp_npix
         self._psf_cache = {}
         self._halo = None
         self._subs = None    # per component: (rate_map Subgrid, rendered k = 1 Subgrid)
@@ -127,14 +138,14 @@ class WCCObservation:
     def psf(self, k):
         """(psf_k, wing, blend) for sub-grid factor k, built once per k.
 
-        psf_k is the PSF oversampled by k (render_oversampled_psf); with wings, the
+        psf_k is self.psf_source oversampled by k (psf.render_psf); with wings, the
         wing is fitted to the binned stamp and combined with the scattered-light
         halo, exactly as in simulate_field.
         """
         if k not in self._psf_cache:
             wave_m = None if self.wavelength_nm is None else float(self.wavelength_nm) * 1e-9
-            psf_k = render_oversampled_psf(
-                self.sim, self.focus, oversample=k, stamp_npix=self.stamp_npix,
+            psf_k = render_psf(
+                self.sim, self.psf_source, oversample=k, stamp_npix=self.stamp_npix,
                 jitter_sigma_mas=self.jitter_sigma_mas, wavelength_m=wave_m)
             wing = blend = None
             if self.wings:
@@ -263,6 +274,8 @@ class WCCObservation:
                 if self.wavelength_nm is None else float(self.wavelength_nm))
         return {"ra": float(f.pointing[0]), "dec": float(f.pointing[1]), "pa": float(f.pa),
                 "sensorfilter": f.sensorfilter, "focus": self.focus,
+                "psf_source": type(self.psf_source).__name__,
+                "psf_key": psf_key(self.psf_source),
                 "jitter_sigma_mas": jitter, "wavelength_nm": wave,
                 "nx": int(nx), "ny": int(ny), "n_pixels": int(nx) * int(ny),
                 "plate_scale_mas": float(f.plate_scale_mas),

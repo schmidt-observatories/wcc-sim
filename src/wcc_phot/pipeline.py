@@ -10,7 +10,9 @@ from astropy.table import Table
 from . import __version__ as wcc_phot_version
 from .apphot import aperture_photometry_frame
 from .centroid import centroid_stars
-from .geometry import default_geometry, geometry_from_r_ap, render_model_psf
+from .geometry import (
+    check_model_psf, default_geometry, geometry_from_r_ap, render_model_psf,
+)
 from .io import frame_meta, load_frame
 from .lightcurve import build_lightcurve, ensemble_ratio, usable_references
 from .psfphot import build_psf_model, psf_photometry_frame
@@ -166,12 +168,19 @@ def run_photometry(
     meta0 = frame0.meta
     # Fail fast on mixed sensorfilter/focus before any measurement, reading
     # only headers (not images) so the check stays memory-bounded too.
+    # With a model PSF (default r_ap or PSF fitting), every frame's PSF must be
+    # the one rebuilt from FOCUS (check_model_psf).
+    needs_model_psf = r_ap is None or method == "psf"
+    if needs_model_psf:
+        check_model_psf(meta0)
     for f in frames[1:]:
         m = frame_meta(f)
         if m["sensorfilter"] != meta0["sensorfilter"] or m["focus"] != meta0["focus"]:
             raise ValueError(
                 "frames mix sensorfilters/focus levels; run them separately"
             )
+        if needs_model_psf:
+            check_model_psf(m)
     if times is None:
         times = np.arange(n_frames, dtype=float)
     times = np.asarray(times, dtype=float)
@@ -179,7 +188,7 @@ def run_photometry(
         raise ValueError("len(times) must match the number of frames")
 
     psf_os = None
-    if r_ap is None or method == "psf":
+    if needs_model_psf:
         psf_os = render_model_psf(meta0, oversample=oversample)
     if r_ap is None:
         base = default_geometry(meta0, ee=ee, oversample=oversample, psf_os=psf_os)

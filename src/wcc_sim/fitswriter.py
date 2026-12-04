@@ -17,6 +17,8 @@ _CARDS = {
     "pa": ("PA", "[deg] position angle, E of N"),
     "sensorfilter": ("SENSORF", "wcc_etc sensorfilter (kind:band)"),
     "focus": ("FOCUS", "[waves] defocus (0=in-focus)"),
+    "psf_source": ("PSFSRC", "PSF class (wcc_etc PSFSource)"),
+    "psf_key": ("PSFKEY", "PSF identity: cache_key, paths as file names"),
     "exptime": ("EXPTIME", "[s] total exposure time"),
     "n_reads": ("NREADS", "coadded frames (ETC semantics)"),
     "jitter_sigma_mas": ("JITTER", "[mas] jitter Gaussian sigma"),
@@ -48,7 +50,7 @@ _CARDS = {
     "wing_alpha": ("WINGA", "wing power-law slope (empty if wings off)"),
     "wing_c": ("WINGC", "wing amplitude [frac/pix at r=1px]"),
     "wing_floor_e": ("WINGFLR", "[e-/pix] wing truncation floor"),
-    "chromatic": ("CHROMPSF", "spectrum-weighted effective PSFs used"),
+    "chromatic": ("CHROMPSF", "spectrum-weighted effective PSFs applied"),
     "n_extended": ("NEXTSRC", "number of extended-source components"),
     # image simulations (WCCObservation / simulate_image); per component: COMP
     "centre_ra": ("CEN_RA", "[deg] centre the pointing offset is applied to"),
