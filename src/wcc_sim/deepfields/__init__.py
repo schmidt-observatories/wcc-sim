@@ -13,12 +13,12 @@ module                    sources
                           removed, noise away from sources masked, reprojected into the
                           WCC frame as an ``ImageComponent``. Keeps every real structure;
                           limited to the input's resolution and depth.
-:mod:`.from_catalog`      **Route 2.** Each source of a catalog (DESI Tractor) drawn as a
-                          model profile (``SersicComponent``). Noise-free and editable;
-                          smooth profiles, catalog depth.
+:mod:`.from_catalog`      **Route 2.** Each source of a catalog (DESI Tractor, 3D-HST)
+                          drawn as a model profile (``SersicComponent``). Noise-free and
+                          editable; smooth profiles, catalog depth.
 ========================  ===============================================================
 
-Still to come: GalSim profiles and HST source catalogs in route 2, and
+Still to come: GalSim profiles and HST Sersic fits in route 2, and
 images of hydrodynamical simulations as a third route.
 
 **Data and pictures**

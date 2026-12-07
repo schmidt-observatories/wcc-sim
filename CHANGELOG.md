@@ -38,7 +38,8 @@
   `ImageComponent`, with the sky removed and the noise away from sources masked;
   `hst_component(frame, field)` fetches the HST band closest to the WCC filter and
   HST's exposure there. `from_catalog` (route 2) draws each source of a catalog as a
-  model profile; so far DESI Tractor sources as `SersicComponent`s. The data
+  model profile (`SersicComponent`): DESI Tractor sources, and 3D-HST galaxies with
+  their near-infrared SExtractor shapes and optical total fluxes. The data
   modules fetch: `hst` CANDELS, UVCANDELS and GOODS cutouts by one HTTP byte-range
   read (no mosaic download; `fetch_cutout` picks the survey), exposure times and the
   3D-HST catalog; `desi` DESI imaging (Legacy Surveys) cutouts, its exposure time at
@@ -47,7 +48,8 @@
   colour and greyscale pictures. Downloads are cached in
   `~/.cache/wcc_sim/deepfields` (`WCC_SIM_DEEPFIELDS_CACHE`).
   `scripts/deepfield_mock.py --route image|sersic` runs either route; tutorial
-  notebook `14_galaxy_deep_fields` uses route 1 on a GOODS-North patch.
+  notebook `14_galaxy_deep_fields` uses route 1 on a GOODS-North patch and compares
+  route 2 on the same frame.
 
 ## 0.1.1 (2026-10-25)
 

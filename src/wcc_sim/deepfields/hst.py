@@ -431,6 +431,16 @@ def threedhst_url(field, part):
             f"{stem}_3dhst.v4.1.{part}.FITS")
 
 
+#: 3D-HST catalog columns kept by :func:`fetch_3dhst` besides the redshifts, masses and SFRs:
+#: SExtractor shapes on the WFC3 near-infrared detection image (0.06" pixels) and total
+#: optical fluxes (AB zero point 25) where the field has them.
+THREEDHST_SHAPE_COLUMNS = ("use_phot", "flux_radius", "a_image", "b_image", "theta_j2000")
+THREEDHST_OPTICAL_FLUXES = ("f_f435w", "f_f606w", "f_f775w", "f_f814w", "f_f850lp")
+
+#: Pixel scale of the 3D-HST WFC3 detection image, the unit of ``flux_radius``, ``a_image``, ``b_image`` [arcsec].
+THREEDHST_PIXEL_ARCSEC = 0.06
+
+
 def fetch_3dhst(field="goods-n", cache_dir=None):
     """The 3D-HST v4.1 catalog of a field (Skelton et al. 2014) as one table.
 
@@ -438,19 +448,25 @@ def fetch_3dhst(field="goods-n", cache_dir=None):
     spectroscopic redshift (-1 where there is none), the EAZY photometric
     redshift, and the FAST stellar mass (log10 Msun) and star formation rate
     (log10 Msun/yr) from SED fits at the best redshift; masses and SFRs of
-    faint galaxies are uncertain by a factor of a few. About 40 MB is
-    downloaded once; the summary is cached.
+    faint galaxies are uncertain by a factor of a few. Also
+    :data:`THREEDHST_SHAPE_COLUMNS` (``use_phot`` = 1 for good photometry;
+    ``theta_j2000`` is measured from east towards north, so the position
+    angle east of north is 90 - ``theta_j2000``) and the
+    :data:`THREEDHST_OPTICAL_FLUXES` the field has. About 40 MB is downloaded
+    once; the table is cached.
     """
     from astropy.table import Table, join
 
     field = str(field).lower()
-    path = _cache_dir(cache_dir) / f"3dhst_{field}_v4.1_summary.fits"
+    path = _cache_dir(cache_dir) / f"3dhst_{field}_v4.1_catalog.fits"
     if path.exists():
         return Table.read(path)
     tables = {part: Table.read(io.BytesIO(get_with_retry(threedhst_url(field, part)).content), format="fits")
               for part in _THREEDHST_PARTS}
-    out = join(join(tables["cat"]["id", "ra", "dec", "z_spec", "star_flag"],
-                    tables["zout"]["id", "z_peak"], keys="id"),
+    cat = tables["cat"]
+    keep = ["id", "ra", "dec", "z_spec", "star_flag"] + [c for c in THREEDHST_SHAPE_COLUMNS + THREEDHST_OPTICAL_FLUXES
+                                                         if c in cat.colnames]
+    out = join(join(cat[keep], tables["zout"]["id", "z_peak"], keys="id"),
                tables["fout"]["id", "lmass", "lsfr"], keys="id")
     out.sort("id")
     out.write(path, overwrite=True)

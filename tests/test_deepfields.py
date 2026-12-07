@@ -321,3 +321,46 @@ def test_get_with_retry_retries_broken_transfers(monkeypatch):
     monkeypatch.setattr(requests, "get", fake_get)
     monkeypatch.setattr(_common.time, "sleep", lambda s: None)
     assert _common.get_with_retry("fake://x").status_code == 206
+
+
+def _threedhst_table():
+    d = 1 / 3600
+    return Table({"ra": [RA0, RA0 + 2 * d, RA0 - 2 * d, RA0], "dec": [DEC0, DEC0 + d, DEC0, DEC0 - 2 * d],
+                  "star_flag": [0, 0, 1, 2], "use_phot": [1, 1, 1, 0], "flux_radius": [5.0, 3.0, 2.0, 4.0],
+                  "a_image": [4.0, 2.0, 1.0, 2.0], "b_image": [2.0, 2.0, 1.0, 1.0],
+                  "theta_j2000": [30.0, 0.0, 0.0, 0.0], "f_f435w": [10.0, 5.0, 1.0, 1.0],
+                  "f_f606w": [20.0, 8.0, 1.0, 1.0], "f_f775w": [25.0, 9.0, 1.0, 1.0]})
+
+
+def test_threedhst_to_sersic():
+    from wcc_sim import detector_frame
+    from wcc_sim.deepfields.from_catalog import threedhst_to_sersic
+
+    frame = detector_frame("zwo:r", (RA0, DEC0), shape=(256, 256))
+    comps, truth = threedhst_to_sersic(_threedhst_table(), frame, "zwo:r")
+    assert len(comps) == 2                                   # the star and the bad-photometry row are dropped
+    assert list(truth["n"]) == [1.0, 1.0]
+    assert truth["r_eff_arcsec"][0] == pytest.approx(5.0 * 0.06)
+    assert truth["ellip"][0] == pytest.approx(0.5)
+    assert truth["pa_sky_deg"][0] == pytest.approx(60.0)    # 90 - theta_j2000
+    assert truth["mag_ab_band"][0] == pytest.approx(25.0 - 2.5 * np.log10(20.0))
+    _, ti = threedhst_to_sersic(_threedhst_table(), frame, "zwo:i", n=2.0)
+    assert ti["mag_ab_band"][0] == pytest.approx(25.0 - 2.5 * np.log10(25.0))   # F775W: no F814W column
+    assert list(ti["n"]) == [2.0, 2.0]
+    with pytest.raises(ValueError, match="none of"):
+        threedhst_to_sersic(_threedhst_table(), frame, "zwo:z")
+    with pytest.raises(ValueError, match="no 3D-HST band"):
+        threedhst_to_sersic(_threedhst_table(), frame, "qcmos:bb")
+
+
+def test_sersic_components_clips_and_drops():
+    from wcc_sim import detector_frame
+    from wcc_sim.deepfields.from_catalog import MAX_ELLIP, N_RANGE, sersic_components
+
+    frame = detector_frame("zwo:r", (RA0, DEC0), shape=(256, 256))
+    cat = Table({"ra": [RA0] * 4, "dec": [DEC0] * 4, "n": [10.0, 0.1, 1.0, 1.0], "r_eff_arcsec": [0.5, 0.5, np.nan, 0.5],
+                 "ellip": [0.99, 0.2, 0.2, 0.2], "pa_sky_deg": [190.0, 0.0, 0.0, 0.0], "mag": [21.0, 22.0, 22.0, np.nan]})
+    comps, truth = sersic_components(cat, frame, "zwo:r", "mag")
+    assert len(comps) == 2                                   # no size, no magnitude: dropped
+    assert list(truth["n"]) == [N_RANGE[1], N_RANGE[0]] and truth["ellip"][0] == MAX_ELLIP
+    assert truth["pa_sky_deg"][0] == pytest.approx(10.0)

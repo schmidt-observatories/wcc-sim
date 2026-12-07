@@ -12,10 +12,15 @@ there.
     tractor = desi.fetch_tractor(ra, dec, half_diagonal + desi.QUERY_MARGIN_ARCSEC)
     comps, truth = from_catalog.tractor_to_sersic(tractor, frame, "zwo:r")   # SersicComponents
 
-Catalogs and profiles so far: the DESI Legacy Surveys Tractor catalog as
-:class:`wcc_sim.SersicComponent` (:func:`tractor_to_sersic`). HST catalogs of
-the CANDELS fields (e.g. GALFIT Sersic fits) and GalSim profiles
-(:class:`wcc_sim.GalSimComponent`) belong here too.
+Any catalog with positions, Sersic index, half-light radius, ellipticity,
+position angle and an AB magnitude in the WCC band becomes
+:class:`wcc_sim.SersicComponent` profiles through :func:`sersic_components`.
+Catalogs so far: the DESI Legacy Surveys Tractor catalog, with fitted Sersic
+profiles (:func:`tractor_to_sersic`), and the 3D-HST catalog of the CANDELS
+fields, with SExtractor shapes from the HST near-infrared images
+(:func:`threedhst_to_sersic`). Sersic fits of HST galaxies (e.g. the van der
+Wel et al. GALFIT catalogs) and GalSim profiles (:class:`wcc_sim.GalSimComponent`)
+would also belong here.
 
 Tractor columns -> ``SersicComponent``:
 
@@ -89,36 +94,33 @@ def pixel_position_angle(frame, ra, dec, pa_east_of_north):
     return np.degrees(np.arctan2(np.asarray(y1) - y0, np.asarray(x1) - x0)) % 180.0
 
 
-def tractor_to_sersic(table, frame, sensorfilter, template="G2V", max_mag=None):
-    """One :class:`wcc_sim.SersicComponent` per resolved Tractor source, and a truth table.
+def sersic_components(table, frame, sensorfilter, mag_column, template="G2V", max_mag=None):
+    """One :class:`wcc_sim.SersicComponent` per catalog row, and a truth table.
 
-    `frame` is a :func:`wcc_sim.detector_frame` (its WCS orients the
-    profiles); `max_mag` drops sources fainter than this AB magnitude in the
-    WCC band.
+    `table` has columns ``ra dec n r_eff_arcsec ellip pa_sky_deg`` (position
+    angle of the major axis, degrees east of north) and `mag_column`, the AB
+    magnitude in the WCC band `sensorfilter`. `frame` is a
+    :func:`wcc_sim.detector_frame` (its WCS orients the profiles); `max_mag`
+    drops rows fainter than this. Rows without a finite size or magnitude are
+    dropped; n and the ellipticity are kept within :data:`N_RANGE` and
+    :data:`MAX_ELLIP`.
     """
     from wcc_sim import SersicComponent
     from wcc_sim.starflux import REF_MAG, rate_for_ab, rate_for_spt
 
     if len(table) == 0:
         return [], Table()
-    types = np.char.strip(np.asarray(table["type"]).astype(str))
-    r_eff = np.asarray(table["shape_r"], dtype=float)
-    m_ab = ab_mag_in_band(table, sensorfilter)
-    keep = np.isin(types, list(TYPE_TO_N)) & np.isfinite(r_eff) & (r_eff > 0.0) & np.isfinite(m_ab)
+    m_ab = np.asarray(table[mag_column], dtype=float)
+    r_eff = np.asarray(table["r_eff_arcsec"], dtype=float)
+    keep = np.isfinite(m_ab) & np.isfinite(r_eff) & (r_eff > 0.0)
     if max_mag is not None:
         keep &= m_ab <= max_mag
-    t, types, r_eff, m_ab = table[keep], types[keep], r_eff[keep], m_ab[keep]
-
-    e1, e2 = np.asarray(t["shape_e1"], dtype=float), np.asarray(t["shape_e2"], dtype=float)
-    e = np.hypot(e1, e2)
-    ellip = np.clip(1.0 - (1.0 - e) / (1.0 + e), 0.0, MAX_ELLIP)
-    pa_sky = (0.5 * np.degrees(np.arctan2(e2, e1))) % 180.0
+    t, m_ab, r_eff = table[keep], m_ab[keep], r_eff[keep]
     ra, dec = np.asarray(t["ra"], dtype=float), np.asarray(t["dec"], dtype=float)
+    n = np.clip(np.asarray(t["n"], dtype=float), *N_RANGE)
+    ellip = np.clip(np.asarray(t["ellip"], dtype=float), 0.0, MAX_ELLIP)
+    pa_sky = np.asarray(t["pa_sky_deg"], dtype=float) % 180.0
     pa_pix = pixel_position_angle(frame, ra, dec, pa_sky)
-    n = np.array([np.nan if TYPE_TO_N[ty] is None else TYPE_TO_N[ty] for ty in types])
-    fitted = np.isnan(n)
-    n[fitted] = np.asarray(t["sersic"], dtype=float)[fitted]
-    n = np.clip(n, *N_RANGE)
 
     # the same e-/s as an AB-flat source of m_ab, as the Gaia-G Vega magnitude
     # SersicComponent takes for this template
@@ -129,6 +131,69 @@ def tractor_to_sersic(table, frame, sensorfilter, template="G2V", max_mag=None):
                              ellip=float(ellip[i]), pa_deg=float(pa_pix[i]), total_mag=float(g_equiv[i]),
                              template=template)
              for i in range(len(t))]
-    truth = Table({"ra": ra, "dec": dec, "type": types, "n": n, "r_eff_arcsec": r_eff, "ellip": ellip,
-                   "pa_sky_deg": pa_sky, "pa_pix_deg": pa_pix, "mag_ab_band": m_ab, "total_mag_G": g_equiv})
+    truth = Table({"ra": ra, "dec": dec, "n": n, "r_eff_arcsec": r_eff, "ellip": ellip, "pa_sky_deg": pa_sky,
+                   "pa_pix_deg": pa_pix, "mag_ab_band": m_ab, "total_mag_G": g_equiv})
+    for col in ("type",):
+        if col in t.colnames:
+            truth[col] = t[col]
     return comps, truth
+
+
+def tractor_to_sersic(table, frame, sensorfilter, template="G2V", max_mag=None):
+    """One :class:`wcc_sim.SersicComponent` per resolved Tractor source, and a truth table.
+
+    The Tractor columns are mapped as in the module docstring, then passed to
+    :func:`sersic_components`; ``PSF`` rows are dropped.
+    """
+    if len(table) == 0:
+        return [], Table()
+    types = np.char.strip(np.asarray(table["type"]).astype(str))
+    t = table[np.isin(types, list(TYPE_TO_N))]
+    types = types[np.isin(types, list(TYPE_TO_N))]
+    e1, e2 = np.asarray(t["shape_e1"], dtype=float), np.asarray(t["shape_e2"], dtype=float)
+    e = np.hypot(e1, e2)
+    n = np.array([np.nan if TYPE_TO_N[ty] is None else TYPE_TO_N[ty] for ty in types])
+    fitted = np.isnan(n)
+    n[fitted] = np.asarray(t["sersic"], dtype=float)[fitted]
+    cat = Table({"ra": t["ra"], "dec": t["dec"], "type": types, "n": n,
+                 "r_eff_arcsec": np.asarray(t["shape_r"], dtype=float),
+                 "ellip": 1.0 - (1.0 - e) / (1.0 + e), "pa_sky_deg": 0.5 * np.degrees(np.arctan2(e2, e1)),
+                 "mag": ab_mag_in_band(t, sensorfilter)})
+    return sersic_components(cat, frame, sensorfilter, "mag", template=template, max_mag=max_mag)
+
+
+#: 3D-HST total-flux column for each WCC filter: the closest ACS band (F775W where a field has no F814W).
+THREEDHST_FLUX = {"zwo:g": ("f_f435w",), "zwo:r": ("f_f606w",), "zwo:i": ("f_f814w", "f_f775w"),
+                  "zwo:z": ("f_f850lp",)}
+
+
+def threedhst_to_sersic(table, frame, sensorfilter, n=1.0, template="G2V", max_mag=None):
+    """One :class:`wcc_sim.SersicComponent` per galaxy of the 3D-HST catalog, and a truth table.
+
+    `table` is :func:`wcc_sim.deepfields.hst.fetch_3dhst`. The catalog has no
+    Sersic fits, so every galaxy gets index `n` (exponential disks by
+    default); the half-light radius (``flux_radius``), the axis ratio
+    (``b_image / a_image``) and the orientation are SExtractor's, measured on
+    the WFC3 near-infrared detection image (whose ~0.18" PSF they include),
+    and the brightness is the total flux in the ACS band closest to the WCC
+    filter (:data:`THREEDHST_FLUX`). Stars (``star_flag`` = 1) and rows with
+    bad photometry (``use_phot`` = 0) are dropped. The position angle is
+    90 - ``theta_j2000``: checked against moments of the GOODS-N F606W image
+    for 54 elongated galaxies (median difference 1.8 deg).
+    """
+    from wcc_sim.deepfields.hst import THREEDHST_PIXEL_ARCSEC
+
+    if sensorfilter not in THREEDHST_FLUX:
+        raise ValueError(f"no 3D-HST band for {sensorfilter!r}; supported: {sorted(THREEDHST_FLUX)}")
+    col = next((c for c in THREEDHST_FLUX[sensorfilter] if c in table.colnames), None)
+    if col is None:
+        raise ValueError(f"the catalog has none of {THREEDHST_FLUX[sensorfilter]} for {sensorfilter}")
+    t = table[(np.asarray(table["use_phot"]) == 1) & (np.asarray(table["star_flag"]) != 1)]
+    flux = np.asarray(t[col], dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mag = np.where(flux > 0, 25.0 - 2.5 * np.log10(flux), np.nan)
+    a, b = np.asarray(t["a_image"], dtype=float), np.asarray(t["b_image"], dtype=float)
+    cat = Table({"ra": t["ra"], "dec": t["dec"], "n": np.full(len(t), float(n)),
+                 "r_eff_arcsec": np.asarray(t["flux_radius"], dtype=float) * THREEDHST_PIXEL_ARCSEC,
+                 "ellip": 1.0 - b / a, "pa_sky_deg": 90.0 - np.asarray(t["theta_j2000"], dtype=float), "mag": mag})
+    return sersic_components(cat, frame, sensorfilter, "mag", template=template, max_mag=max_mag)
