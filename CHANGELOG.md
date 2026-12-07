@@ -33,6 +33,25 @@
   `render.render_peak_bytes()` for PSF convolution.
 - Validation of `max_memory_gb`; now raising `TypeError`/`ValueError` if not
   `None` or a positive finite number.
+- `wcc_sim.deepfields`: mock WCC deep fields from real fields, by two routes.
+  `from_image` (route 1, preferred) turns the pixels of an HST image into an
+  `ImageComponent`, with the sky removed and the noise away from sources masked;
+  `hst_component(frame, field)` fetches the HST band closest to the WCC filter and
+  HST's exposure there. `from_catalog` (route 2) draws each source of a catalog as a
+  model profile (`SersicComponent`): DESI Tractor sources, and 3D-HST galaxies with
+  their near-infrared SExtractor shapes and optical total fluxes. The data
+  modules fetch: `hst` CANDELS, UVCANDELS and GOODS cutouts by HTTP byte-range
+  reads of only the cutout's pixels (multi-range requests, 100 rows each; whole rows
+  from a server without multi-range support; no mosaic download; `fetch_cutout`
+  picks the survey), exposure times and the
+  3D-HST catalog; `desi` DESI imaging (Legacy Surveys) cutouts, its exposure time at
+  a position, the Tractor catalog and DESI spectra (needs `sparclclient`). `images`
+  puts HST, DESI and WCC images in one unit (nanomaggies per arcsec^2) and makes
+  colour and greyscale pictures. Downloads are cached in
+  `~/.cache/wcc_sim/deepfields` (`WCC_SIM_DEEPFIELDS_CACHE`).
+  `scripts/deepfield_mock.py --route image|sersic` runs either route; tutorial
+  notebook `14_galaxy_deep_fields` uses route 1 on a GOODS-North patch and compares
+  route 2 on the same frame.
 
 ## 0.1.1 (2026-10-25)
 

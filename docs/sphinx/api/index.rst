@@ -38,6 +38,7 @@ Modules
    extended
    grating
    phangs
+   deepfields
    detectors
    wcsutil
    fitswriter
