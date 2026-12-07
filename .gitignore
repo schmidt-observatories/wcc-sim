@@ -244,3 +244,6 @@ scripts/psf_no_scatter/
 
 # one-off study notebooks and their outputs: never published
 notebooks_scrap/
+
+# Notebook 14 (HST / Legacy Surveys / DESI deep field): survey cutout and catalog cache
+notebooks/ls_cache/

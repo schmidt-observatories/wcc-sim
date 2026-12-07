@@ -33,6 +33,13 @@
   `render.render_peak_bytes()` for PSF convolution.
 - Validation of `max_memory_gb`; now raising `TypeError`/`ValueError` if not
   `None` or a positive finite number.
+- Deep fields from existing imaging: `scripts/hst_cutouts.py` (byte-range cutouts of
+  the CANDELS, UVCANDELS and GOODS HST mosaics, and `mask_to_sources` to clean an
+  image for `ImageComponent`), `scripts/legacysurvey_galaxy_mock.py` (Legacy Surveys
+  Tractor catalog and cutouts; each resolved Tractor source as a `SersicComponent` in
+  a mock WCC frame) and `scripts/galaxy_ancillary.py` (DESI spectra via SPARCL,
+  3D-HST redshifts, masses and SFRs). Tutorial notebook
+  `14_galaxy_field_hst_desi_wcc` uses them on a GOODS-North patch.
 
 ## 0.1.1 (2026-10-25)
 

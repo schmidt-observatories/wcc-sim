@@ -68,6 +68,13 @@ data. The rest each cover one topic.
        transition zone at the split, a noise check against the exposure time
        calculator, a full-frame field, and the header cards an extraction
        needs. See :doc:`user_guide/grating`.
+   * - :doc:`notebooks/14_galaxy_field_hst_desi_wcc`
+     - A real 3' x 3' deep field (GOODS-North, next to the Hubble Deep
+       Field North) in HST and in the Legacy Surveys, a WCC frame simulated
+       in g, r and i from the HST pixels via ``ImageComponent``, and the
+       DESI spectra, redshifts, masses and star formation rates of its
+       galaxies. Uses the helpers in ``scripts/`` and downloads survey data
+       on first run (DESI spectra need ``sparclclient``).
 
 .. toctree::
    :maxdepth: 1
@@ -86,3 +93,4 @@ data. The rest each cover one topic.
    notebooks/11_galaxies_phangs
    notebooks/12_image_sources
    notebooks/13_slitless_grating
+   notebooks/14_galaxy_field_hst_desi_wcc
