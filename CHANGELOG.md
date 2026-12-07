@@ -40,8 +40,10 @@
   HST's exposure there. `from_catalog` (route 2) draws each source of a catalog as a
   model profile (`SersicComponent`): DESI Tractor sources, and 3D-HST galaxies with
   their near-infrared SExtractor shapes and optical total fluxes. The data
-  modules fetch: `hst` CANDELS, UVCANDELS and GOODS cutouts by one HTTP byte-range
-  read (no mosaic download; `fetch_cutout` picks the survey), exposure times and the
+  modules fetch: `hst` CANDELS, UVCANDELS and GOODS cutouts by HTTP byte-range
+  reads of only the cutout's pixels (multi-range requests, 100 rows each; whole rows
+  from a server without multi-range support; no mosaic download; `fetch_cutout`
+  picks the survey), exposure times and the
   3D-HST catalog; `desi` DESI imaging (Legacy Surveys) cutouts, its exposure time at
   a position, the Tractor catalog and DESI spectra (needs `sparclclient`). `images`
   puts HST, DESI and WCC images in one unit (nanomaggies per arcsec^2) and makes

@@ -75,8 +75,14 @@ def test_cutout_by_byte_range_matches_slice(tmp_path, monkeypatch):
         def raise_for_status(self):
             pass
 
+        def close(self):
+            pass
+
     def fake_get(url, headers=None, **kw):
-        first, last = (int(v) for v in headers["Range"].split("=")[1].split("-"))
+        rng = headers["Range"].split("=")[1]
+        if "," in rng:                                    # no multi-range support: the whole file (whole-row fallback)
+            return Resp(raw, 200)
+        first, last = (int(v) for v in rng.split("-"))
         return Resp(raw[first:last + 1], 206)
 
     monkeypatch.setattr(hst, "get_with_retry", fake_get)

@@ -74,6 +74,10 @@ FIELDS = {
 }
 _KINDS = ("drz", "exp", "wht", "rms")
 _BLOCK = 2880
+#: Row ranges per HTTP request: below Apache's default MaxRanges (200), above
+#: which a server sends the whole file instead.
+_RANGES_PER_REQUEST = 100
+_PART_HEAD = re.compile(rb"Content-Range: bytes (\d+)-(\d+)/\S+\r\n(?:[^\r\n]*\r\n)*?\r\n", re.IGNORECASE)
 
 #: Header keywords of the distortion models of the input frames. The drizzled
 #: mosaics have the distortion removed (CTYPE is a plain TAN), but the SIP terms
@@ -178,12 +182,55 @@ def bounding_cutout_size(width_arcsec, height_arcsec, rotation_deg):
     return width_arcsec * c + height_arcsec * s, width_arcsec * s + height_arcsec * c
 
 
+def _byterange_parts(r, first):
+    """[(first byte, bytes)] of a 206 answer: the parts of a multipart/byteranges body, or its one range."""
+    body = r.content
+    if not r.headers.get("Content-Type", "").startswith("multipart/byteranges"):
+        m = re.match(r"bytes (\d+)-", r.headers.get("Content-Range", ""))
+        return [(int(m.group(1)) if m else first, body)]
+    parts, pos = [], 0
+    while m := _PART_HEAD.search(body, pos):
+        lo, hi = int(m.group(1)), int(m.group(2))
+        parts.append((lo, body[m.end():m.end() + hi - lo + 1]))
+        pos = m.end() + hi - lo + 1
+    return parts
+
+
+def _read_row_slices(url, offset, nx, x0, x1, y0, y1):
+    """Columns x0..x1 of rows y0..y1 of a 32-bit image by HTTP multi-range requests.
+
+    Pixel (x, y) starts at byte ``offset + (y * nx + x) * 4``, so each row is one
+    range; up to :data:`_RANGES_PER_REQUEST` rows go in one request. Returns None
+    if the server answers with the whole file (no multi-range support), unread.
+    """
+    out = np.empty((y1 - y0, x1 - x0), dtype=">f4")
+    width = (x1 - x0) * 4
+    for b0 in range(y0, y1, _RANGES_PER_REQUEST):
+        ys = range(b0, min(b0 + _RANGES_PER_REQUEST, y1))
+        starts = [offset + (y * nx + x0) * 4 for y in ys]
+        r = get_with_retry(url, headers={"Range": "bytes=" + ",".join(f"{s}-{s + width - 1}" for s in starts)},
+                           stream=True)
+        if r.status_code == 200:
+            r.close()
+            return None
+        r.raise_for_status()
+        parts = _byterange_parts(r, starts[0])
+        for y, s in zip(ys, starts):
+            part = next(((lo, b) for lo, b in parts if lo <= s and s + width <= lo + len(b)), None)
+            if part is None:
+                raise RuntimeError(f"byte-range read failed: row {y} is missing from the answer of {url}")
+            out[y - y0] = np.frombuffer(part[1], dtype=">f4", count=x1 - x0, offset=s - part[0])
+    return out
+
+
 def cutout_from_url(url, ra, dec, width_arcsec, height_arcsec, label="mosaic", max_download_mb=1500.0,
                     warn_empty=True):
-    """Pixel-aligned cutout of a 32-bit FITS mosaic by one HTTP byte-range read.
+    """Pixel-aligned cutout of a 32-bit FITS mosaic by HTTP byte-range reads.
 
-    The rows of the cutout are read whole (rows x mosaic width x 4 bytes) and
-    sliced in memory. Returns ``(data, wcs, header)``: the float32 cutout, its
+    Only the cutout's columns of each row are read (multi-range requests); a
+    server without multi-range support gets one read of the cutout's rows,
+    whole (rows x mosaic width x 4 bytes), sliced in memory. `max_download_mb`
+    caps the transfer. Returns ``(data, wcs, header)``: the float32 cutout, its
     celestial WCS, and the mosaic's header. The cutout is
     ``round(size / pixel scale)`` pixels, centred on (ra, dec) to a pixel.
     `label` names the mosaic in error messages.
@@ -205,19 +252,26 @@ def cutout_from_url(url, ra, dec, width_arcsec, height_arcsec, label="mosaic", m
         raise ValueError(f"({ra}, {dec}) with a {width_arcsec}\" x {height_arcsec}\" patch is outside "
                          f"{label} (x {x0}..{x1} of {nx}, y {y0}..{y1} of {ny})")
 
-    row_bytes = nx * 4
-    transfer_mb = (y1 - y0) * row_bytes / 1e6
-    if transfer_mb > max_download_mb:
-        raise ValueError(f"this patch needs {transfer_mb:.0f} MB of whole mosaic rows ({nx} px wide), "
-                         f"above max_download_mb={max_download_mb:.0f}; use a smaller patch, "
-                         "acs_scale='60mas', or raise the limit")
-    first, last = offset + y0 * row_bytes, offset + y1 * row_bytes - 1
-    r = get_with_retry(url, headers={"Range": f"bytes={first}-{last}"})
-    r.raise_for_status()
-    if r.status_code != 206 or len(r.content) != last - first + 1:
-        raise RuntimeError(f"byte-range read failed (status {r.status_code}, {len(r.content)} bytes)")
-    rows = np.frombuffer(r.content, dtype=">f4").reshape(y1 - y0, nx)
-    data = rows[:, x0:x1].astype(np.float32)
+    def too_big(mb, what):
+        return ValueError(f"this patch needs {mb:.0f} MB of {what}, above max_download_mb={max_download_mb:.0f}; "
+                          "use a smaller patch, acs_scale='60mas', or raise the limit")
+
+    pixels_mb = (y1 - y0) * (x1 - x0) * 4 / 1e6
+    if pixels_mb > max_download_mb:
+        raise too_big(pixels_mb, "pixels")
+    data = _read_row_slices(url, offset, nx, x0, x1, y0, y1) if x1 - x0 < nx else None
+    if data is None:
+        row_bytes = nx * 4
+        transfer_mb = (y1 - y0) * row_bytes / 1e6
+        if transfer_mb > max_download_mb:
+            raise too_big(transfer_mb, f"whole mosaic rows ({nx} px wide; this server sends no column ranges)")
+        first, last = offset + y0 * row_bytes, offset + y1 * row_bytes - 1
+        r = get_with_retry(url, headers={"Range": f"bytes={first}-{last}"})
+        r.raise_for_status()
+        if r.status_code != 206 or len(r.content) != last - first + 1:
+            raise RuntimeError(f"byte-range read failed (status {r.status_code}, {len(r.content)} bytes)")
+        data = np.frombuffer(r.content, dtype=">f4").reshape(y1 - y0, nx)[:, x0:x1]
+    data = data.astype(np.float32)
     if warn_empty:
         empty = float(np.mean(~np.isfinite(data) | (data == 0.0)))
         if empty > 0.2:

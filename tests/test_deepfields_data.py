@@ -105,8 +105,11 @@ class TestFetchTractor:
 
 
 class _Resp:
-    def __init__(self, content=b"", status=200):
-        self.content, self.status_code = content, status
+    def __init__(self, content=b"", status=200, headers=None):
+        self.content, self.status_code, self.headers = content, status, headers or {}
+
+    def close(self):
+        pass
 
     def raise_for_status(self):
         if self.status_code >= 400:
@@ -208,21 +211,42 @@ class TestCelestialWcs:
 
 
 class _Server:
-    """Serves one synthetic mosaic over fake HTTP with byte ranges, counting requests."""
+    """Serves one synthetic mosaic over fake HTTP with byte ranges, counting requests.
 
-    def __init__(self, nx=200, ny=120, header_extra=None, rotation_deg=0.0):
+    A request for several ranges is answered as multipart/byteranges, like MAST. `multi=False`
+    answers it with the whole file (200), as servers without multi-range support do; `coalesce`
+    merges the ranges into one part spanning them; `max_ranges` answers 200 above that many
+    ranges (Apache's MaxRanges).
+    """
+
+    def __init__(self, nx=200, ny=120, header_extra=None, rotation_deg=0.0, multi=True, coalesce=False, max_ranges=None):
         yy, xx = np.indices((ny, nx))
         self.data = (xx + 1000 * yy).astype(">f4")                       # every pixel value tells its position
         hdr = _mosaic_header(nx, ny, extra=header_extra, rotation_deg=rotation_deg)
         buf = io.BytesIO()
         fits.PrimaryHDU(self.data.astype(np.float32), header=hdr).writeto(buf)
         self.blob, self.nx, self.ny, self.requests = buf.getvalue(), nx, ny, []
+        self.multi, self.coalesce, self.max_ranges = multi, coalesce, max_ranges
 
     def get(self, url, headers=None, timeout=None, **kw):
         rng = (headers or {}).get("Range", "")
-        lo, hi = (int(v) for v in rng.removeprefix("bytes=").split("-"))
-        self.requests.append((lo, hi))
-        return _Resp(self.blob[lo:hi + 1], 206)
+        ranges = [tuple(int(v) for v in part.split("-")) for part in rng.removeprefix("bytes=").split(",")]
+        self.requests.append(ranges if len(ranges) > 1 else ranges[0])
+        if len(ranges) == 1:
+            lo, hi = ranges[0]
+            return _Resp(self.blob[lo:hi + 1], 206)
+        if not self.multi or (self.max_ranges and len(ranges) > self.max_ranges):
+            return _Resp(self.blob, 200)
+        if self.coalesce:
+            ranges = [(ranges[0][0], ranges[-1][1])]
+        body = b"".join(b"\r\n--BOUNDARY\r\nContent-Type: application/octet-stream\r\n"
+                        + f"Content-Range: bytes {lo}-{hi}/{len(self.blob)}\r\n\r\n".encode() + self.blob[lo:hi + 1]
+                        for lo, hi in ranges) + b"\r\n--BOUNDARY--\r\n"
+        return _Resp(body, 206, {"Content-Type": "multipart/byteranges; boundary=BOUNDARY"})
+
+    def pixel_bytes(self):
+        """Bytes of image data requested after the header read."""
+        return sum(hi - lo + 1 for r in self.requests[1:] for lo, hi in (r if isinstance(r, list) else [r]))
 
 
 @pytest.fixture
@@ -244,11 +268,33 @@ class TestFetchCutout:
         cx, cy = wcs.world_to_pixel_values(150.0, 2.0)
         assert cx == pytest.approx(49.5, abs=1.0) and cy == pytest.approx(29.5, abs=1.0)
 
-    def test_only_the_needed_rows_are_requested(self, server):
+    def test_only_the_needed_pixels_are_requested(self, server):
         hst.fetch_candels_cutout(150.0, 2.0, 3.0, 1.8, "f606w")
-        header_read, rows_read = server.requests[0], server.requests[-1]
-        assert header_read[0] == 0
-        assert (rows_read[1] - rows_read[0] + 1) == 60 * server.nx * 4        # 60 rows, full width
+        assert server.requests[0][0] == 0                                    # the header
+        assert server.pixel_bytes() == 60 * 100 * 4                         # 60 rows of 100 columns, not full width
+
+    def test_rows_are_requested_in_batches(self, server, monkeypatch):
+        monkeypatch.setattr(hst, "_RANGES_PER_REQUEST", 16)
+        data, *_ = hst.fetch_candels_cutout(150.0, 2.0, 3.0, 1.8, "f606w")
+        assert [len(r) for r in server.requests[1:]] == [16, 16, 16, 12]
+        assert data[-1, -1] == pytest.approx(data[0, 0] + 99 + 1000 * 59)
+
+    @pytest.mark.parametrize("kw", [dict(multi=False), dict(max_ranges=10)], ids=["no-multirange", "too-many-ranges"])
+    def test_server_without_multirange_falls_back_to_whole_rows(self, monkeypatch, kw):
+        srv = _Server(**kw)
+        monkeypatch.setattr(requests, "get", srv.get)
+        data, *_ = hst.fetch_candels_cutout(150.0, 2.0, 3.0, 1.8, "f606w")
+        x0, y0 = int(data[0, 0] % 1000), int(data[0, 0] // 1000)
+        assert data.shape == (60, 100) and data[-1, -1] == pytest.approx(x0 + 99 + 1000 * (y0 + 59))
+        lo, hi = srv.requests[-1]
+        assert hi - lo + 1 == 60 * srv.nx * 4                                # then one whole-row read
+
+    def test_coalesced_ranges_are_cut_apart(self, monkeypatch):
+        srv = _Server(coalesce=True)
+        monkeypatch.setattr(requests, "get", srv.get)
+        data, *_ = hst.fetch_candels_cutout(150.0, 2.0, 3.0, 1.8, "f606w")
+        x0, y0 = int(data[0, 0] % 1000), int(data[0, 0] // 1000)
+        assert np.array_equal(data, srv.data[y0:y0 + 60, x0:x0 + 100])
 
     def test_cache_round_trip_needs_no_network(self, server, tmp_path, monkeypatch):
         d1, _, zp1, _ = hst.fetch_candels_cutout(150.0, 2.0, 3.0, 1.8, "f606w", cache_dir=str(tmp_path))
