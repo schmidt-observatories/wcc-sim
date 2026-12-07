@@ -74,7 +74,8 @@ data. The rest each cover one topic.
        g, r and i from the HST pixels (route 1 of :mod:`wcc_sim.deepfields`)
        with HST's exposure in each band; and the same frame built from the
        3D-HST and DESI source catalogs as Sersic profiles (route 2), and why
-       route 1 keeps more. Downloads about 3 GB of survey data on first run.
+       route 1 keeps more. Downloads about 0.5 GB of survey data on first
+       run.
 
 .. toctree::
    :maxdepth: 1
