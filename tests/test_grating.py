@@ -6,7 +6,7 @@ from astropy.io import fits
 from astropy.table import Table
 from wcc_etc.grating import box_weights
 
-from wcc_sim import simulate_grating_field
+from wcc_sim import extract_grating_spectrum, simulate_grating_field
 from wcc_sim.grating import blue_fraction, grating_template
 
 RA0, DEC0 = 10.0, 20.0
@@ -160,3 +160,66 @@ def test_saturated_flag_is_the_stars_own_peak(blue):
     assert blue.catalog["saturated"][0] and blue.saturation_mask.any()    # G = 14 in 10 s
     faint = simulate_grating_field(RA0, DEC0, catalog=star(g=19.0), split_x=FAR, **KW)
     assert not faint.catalog["saturated"][0] and not faint.saturation_mask.any()
+
+
+# -- extract_grating_spectrum ------------------------------------------------ #
+
+@pytest.mark.parametrize("half", ["blue", "red"])
+def test_extracted_flux_is_the_stars_spectrum(half, blue, red):
+    """Away from the band edges the extracted flux is the star's template within 10%."""
+    spec = extract_grating_spectrum(blue if half == "blue" else red, 0, noisy=False)
+    ratio = spec["flux"][4:-4] / spec["flux_model"][4:-4]
+    assert spec["half"] == half
+    assert np.max(np.abs(ratio - 1)) < 0.1
+
+
+def test_extraction_follows_a_sub_pixel_position():
+    """A star off the pixel centre is extracted at its own wavelengths."""
+    field = simulate_grating_field(RA0, DEC0, catalog=star(0.3, -0.2), split_x=FAR, **KW)
+    spec = extract_grating_spectrum(field, 0, noisy=False)
+    ratio = spec["flux"][3:-3] / spec["flux_model"][3:-3]
+    assert np.max(np.abs(ratio - 1)) < 0.1
+
+
+def test_extraction_on_the_split_corrects_for_the_beam_fraction():
+    """Half the beam on each half: both spectra are scaled back to the full flux."""
+    field = simulate_grating_field(RA0, DEC0, catalog=star(), **KW)
+    for half in ("blue", "red"):
+        spec = extract_grating_spectrum(field, 0, half=half, noisy=False)
+        assert spec["beam_fraction"] == pytest.approx(0.5)
+        assert np.nanmedian(spec["flux"] / spec["flux_model"]) == pytest.approx(1.0, abs=0.05)
+
+
+def test_noisy_extraction_scatters_by_its_errors():
+    """Noisy realisations of an unsaturated star scatter about the clean spectrum by flux_err."""
+    pulls = []
+    for seed in range(10):
+        field = simulate_grating_field(RA0, DEC0, catalog=star(g=17.0), split_x=FAR,
+                                       seed=seed, **{**KW, "add_noise": True})
+        noisy = extract_grating_spectrum(field, 0)
+        clean = extract_grating_spectrum(field, 0, noisy=False)
+        pulls.append((noisy["flux"] - clean["flux"]) / noisy["flux_err"])
+    assert not noisy["saturated"].any()
+    assert np.std(pulls) == pytest.approx(1.0, abs=0.15)
+
+
+def test_saturated_columns_are_flagged(blue):
+    """The G = 14 star saturates in 10 s: its brightest columns are flagged."""
+    spec = extract_grating_spectrum(blue, 0)
+    assert spec["saturated"].any() and not spec["saturated"].all()
+
+
+def test_extraction_refuses_what_it_cannot_do(blue):
+    """A star with no light on the half, a trace off the frame, a non-grating field."""
+    with pytest.raises(ValueError, match="no light"):
+        extract_grating_spectrum(blue, 0, half="red")
+    edge = simulate_grating_field(RA0, DEC0, catalog=star(290.0), split_x=FAR, **KW)
+    assert edge.catalog["x"][0] > 560     # the first order runs off the right edge
+    with pytest.raises(ValueError, match="leaves the frame"):
+        extract_grating_spectrum(edge, 0)
+    blue_params = dict(blue.params, grating=False)
+    with pytest.raises(ValueError, match="not a grating"):
+        extract_grating_spectrum(type(blue)(
+            image_adu=blue.image_adu, image_e=blue.image_e, image_clean=blue.image_clean,
+            saturation_mask=blue.saturation_mask, wcs=blue.wcs, catalog=blue.catalog,
+            params=blue_params), 0)

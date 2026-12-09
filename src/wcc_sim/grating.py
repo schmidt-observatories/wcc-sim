@@ -184,7 +184,8 @@ def simulate_grating_field(
         (the star's own brightest pixel, any order, reaches the per-frame ceiling;
         the SATMASK extension has the pixels, sky and neighbours included).
         params holds the geometry an extraction needs: grating_split_x,
-        grating_beam_radius_px, grating_dispersion_px_nm, grating_orders.
+        grating_beam_radius_px, grating_dispersion_px_nm, grating_orders;
+        extract_grating_spectrum extracts one star's first-order spectrum.
     """
     _validate_inputs(ra, dec, None, exptime, n_reads, mag_limit, oversample, shape,
                      None, 1.0, catalog)
@@ -307,3 +308,97 @@ def simulate_grating_field(
     if output is not None:
         result.write(output, write_clean=write_clean)
     return result
+
+
+def extract_grating_spectrum(field, index, half=None, aperture_mas=None, noisy=True):
+    """First-order spectrum of one catalogue star of a grating field -> dict.
+
+    Cuts the star's dispersed stamp out of the frame and hands it to
+    wcc_etc.GratingSimulation.extract_spectrum, which sums each column of the
+    first-order trace in a box across the dispersion, subtracts the sky and
+    dark level and divides by the grating response. See there for what the
+    calibration does and does not do (nothing is deconvolved; light of
+    neighbouring stars and of other orders in the box is not subtracted).
+
+    Parameters
+    ----------
+    field : SimulatedField
+        A result of simulate_grating_field.
+    index : int
+        Row of the star in field.catalog.
+    half : "blue" or "red", optional
+        Which spectrum to extract. Default the half that gets more of the
+        star's beam (blue_fraction >= 0.5 -> blue).
+    aperture_mas : float, optional
+        Half-width of the box across the dispersion. Default that of the
+        field's grating model (70 mas).
+    noisy : bool, default True
+        Extract from the noisy image (image_e); False uses image_clean.
+
+    Returns
+    -------
+    dict
+        wave_nm, flux, flux_err [erg / s / cm2 / Angstrom], flux_model (the
+        star's template spectrum at its G magnitude, averaged over each
+        pixel), electrons, electrons_err, snr and saturated (a pixel of the
+        box is in the saturation mask, so the flux is clipped), one value per
+        column of the trace, plus half and beam_fraction. A star near the split sends only
+        beam_fraction of its light through this half: flux and flux_err are
+        divided by it, electrons are as measured.
+    """
+    if not field.params.get("grating"):
+        raise ValueError("field is not a grating simulation")
+    row = field.catalog[int(index)]
+    frac_blue = float(row["blue_fraction"])
+    if half is None:
+        half = "blue" if frac_blue >= 0.5 else "red"
+    fraction = frac_blue if half == "blue" else 1.0 - frac_blue
+    if fraction <= 0.0:
+        raise ValueError(f"star {index} sends no light through the {half} half")
+    model = field.models["gratings"][half]
+    # the field's grating, on this star's own scene, for the response and flux_model
+    scene = get_scene(str(row["spt"]), mag=float(row["phot_g_mean_mag"]),
+                      magsys="vegamag", bandpass=gaia_g_bandpass())
+    sim = Simulation.from_sensor_and_scene(field.params["sensorfilter"], scene,
+                                           gain_mode=field.params.get("gain_mode"))
+    g = GratingSimulation(
+        sim, half=half, orders=model.orders, lines_per_mm=model.lines_per_mm,
+        distance_mm=model.distance_mm, levels=model.levels,
+        coating_peak=model.coating_peak, edge_width_nm=model.edge_width_nm,
+        psf=model.psf, psf_npix=model.psf_npix,
+        aperture_mas=model.aperture_mas if aperture_mas is None else aperture_mas)
+
+    x, y = float(row["x"]), float(row["y"])
+    exptime = field.params["exptime"]
+    # sky + dark [e-/pix] at the star's column (the sky changes across the split
+    # over the beam radius, hundreds of pixels; a trace is tens)
+    column = int(np.clip(round(x), 0, field.image_e.shape[1] - 1))
+    background = (float(field.models["sky_e_s"][column]) + field.params["dark_e_s"]) * exptime
+
+    image = field.image_e if noisy else field.image_clean
+    along_x = image if half == "blue" else image.T     # dispersion along +x
+    row0, col0 = (y, x) if half == "blue" else (x, y)   # zeroth order in along_x
+    ny, nx, x0, y0 = g.canvas()
+    top, left = int(round(row0)) - y0, int(round(col0)) - x0
+    # the stamp, padded with the background where it leaves the frame
+    cut = np.full((ny, nx), background, dtype=float)
+    r0, r1 = max(top, 0), min(top + ny, along_x.shape[0])
+    c0, c1 = max(left, 0), min(left + nx, along_x.shape[1])
+    if r0 < r1 and c0 < c1:
+        cut[r0 - top:r1 - top, c0 - left:c1 - left] = along_x[r0:r1, c0:c1]
+    columns = g.trace_columns()[0]
+    half_box = int(np.ceil(g.aperture_mas / g.plate_scale_mas)) + 1
+    if (left + columns[0] < 0 or left + columns[-1] >= along_x.shape[1]
+            or top + y0 - half_box < 0 or top + y0 + half_box >= along_x.shape[0]):
+        raise ValueError(f"the {half} first-order trace of star {index} leaves the frame")
+
+    spec = g.extract_spectrum(exptime, n_reads=field.params["n_reads"], image_e=cut,
+                              origin=(row0 - top, col0 - left), background_e=background)
+    spec["flux"] = spec["flux"] / fraction
+    spec["flux_err"] = spec["flux_err"] / fraction
+    # columns with a saturated pixel in the box (their flux is clipped)
+    mask = field.saturation_mask if half == "blue" else field.saturation_mask.T
+    rows = slice(top + y0 - half_box, top + y0 + half_box + 1)
+    spec["saturated"] = mask[rows, left + columns[0]:left + columns[-1] + 1].any(axis=0)
+    spec["half"], spec["beam_fraction"] = half, fraction
+    return spec
