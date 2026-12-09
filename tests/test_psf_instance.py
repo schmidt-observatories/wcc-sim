@@ -86,6 +86,58 @@ def test_psf_properties(sim, airy_array):
     assert not has_wavelength_model(PolychromaticPSF([6e-7], [1.0], base=AiryPSF()))
 
 
+class StampPSF(CustomPSF):
+    """A CustomPSF that reports its own stamp (default_stamp_px) and records the contexts."""
+
+    def __init__(self, *args, stamp=201, **kw):
+        super().__init__(*args, **kw)
+        self.stamp, self.seen = stamp, []
+
+    def default_stamp_px(self, ctx):
+        self.seen.append(ctx)
+        return self.stamp
+
+
+def stamp_psf(sim, arr, stamp):
+    return StampPSF(arr, float(sim.sensor.pixel_size.value) / 11, wavelength_scaling="none",
+                    stamp=stamp)
+
+
+def test_default_stamp_asks_the_psf(sim, airy_array):
+    p = stamp_psf(sim, airy_array, 201)
+    assert default_stamp(p) == 129 and p.seen == []         # without sim: the table
+    assert default_stamp(p, sim) == 201
+    ctx = p.seen[-1]                                        # detector pitch, table npix as hint
+    assert ctx.npix == 129
+    assert ctx.pixel_size_um == pytest.approx(float(sim.sensor.pixel_size.value))
+    assert ctx.wavelength_m == pytest.approx(float(sim.sensor.wavelength.to("m").value))
+    default_stamp(p, sim, jitter_sigma_mas=3.0, wavelength_m=6.5e-7)
+    assert (p.seen[-1].jitter_sigma_mas, p.seen[-1].wavelength_m) == (3.0, 6.5e-7)
+    for bad in (200, 0, -3, 201.0, True, None):
+        p.stamp = bad
+        with pytest.raises(ValueError, match="positive odd integer"):
+            default_stamp(p, sim)
+
+
+def test_render_psf_uses_the_psf_stamp(sim, airy_array):
+    out = render_psf(sim, stamp_psf(sim, airy_array, 33), oversample=3)
+    assert out.shape == (99, 99)
+
+
+def test_entry_points_use_the_psf_stamp(canned_catalog, sim, airy_array):
+    from wcc_sim import simulate_field
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        obs = WCCObservation(component(), frame(), psf=stamp_psf(sim, airy_array, 33))
+        assert obs.stamp_npix == 33
+        assert WCCObservation(component(), frame(), psf=stamp_psf(sim, airy_array, 33),
+                              stamp_npix=65).stamp_npix == 65       # override wins
+        f = simulate_field(RA0, DEC0, sensorfilter=SF, catalog=canned_catalog,
+                           shape=(128, 128), seed=42, psf=stamp_psf(sim, airy_array, 33))
+    assert f.params["stamp_npix"] == 33
+
+
 def test_resolve_psf(sim):
     assert resolve_psf(sim) is sim.default_psf
     assert isinstance(resolve_psf(sim, focus=1), DefocusPSF)

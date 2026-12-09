@@ -122,7 +122,7 @@ def effective_psf(sim, psf, spectrum=None, oversample=11, stamp_npix=None,
         raise ValueError(f"n_nodes must be >= 1, got {n_nodes}")
     psf = _as_psf(psf)
     if stamp_npix is None:
-        stamp_npix = default_stamp(psf)
+        stamp_npix = default_stamp(psf, sim, jitter_sigma_mas)
     kw = dict(oversample=oversample, stamp_npix=stamp_npix,
               jitter_sigma_mas=jitter_sigma_mas)
     if not has_wavelength_model(psf) or spectrum is None:
@@ -145,7 +145,7 @@ def effective_psf_for_spt(sim, sensorfilter, spt, ebv, psf, oversample,
     """
     psf = _as_psf(psf)
     if stamp_npix is None:
-        stamp_npix = default_stamp(psf)
+        stamp_npix = default_stamp(psf, sim, jitter_sigma_mas)
     if jitter_sigma_mas is None:
         jitter_sigma_mas = float(sim.telescope.jitter_sigma.to("mas").value)
     key = (

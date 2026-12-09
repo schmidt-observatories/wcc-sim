@@ -289,7 +289,8 @@ def simulate_field(
     ...), mutually exclusive with `focus` (0, 1 or 2 waves of defocus; to be
     dropped in a later release). Without either, the sensorfilter's own PSF
     (`sim.default_psf`: Airy, or the Huygens defocus PSF of a defocused
-    sensor). The stamp size defaults to psf.default_stamp(psf), and
+    sensor). The stamp size defaults to psf.default_stamp (the PSF's
+    default_stamp_px, else 129/257), and
     `params["focus"]` (FOCUS) is derived from the PSF (psf.psf_focus);
     `params["psf_source"]` (PSFSRC) is its class and `params["psf_key"]`
     (PSFKEY) its identity (psf.psf_key). `params["chromatic"]` (CHROMPSF) is
@@ -348,7 +349,9 @@ def simulate_field(
         spts = np.array([], dtype=str)
         fallback = np.array([], dtype=bool)
 
-    n_stamp = stamp_npix if stamp_npix is not None else default_stamp(psf)
+    n_stamp = (stamp_npix if stamp_npix is not None else default_stamp(
+        psf, sim, jitter_sigma_mas,
+        None if wavelength_nm is None else float(wavelength_nm) * 1e-9))
     psf_os = render_psf(
         sim,
         psf,

@@ -87,7 +87,8 @@ class WCCObservation:
     or, mutually exclusive with it, `focus` (0, 1 or 2 waves of defocus; to be
     dropped in a later release); without either, the sensorfilter's own PSF
     (`sim.default_psf`: Airy, or the Huygens defocus PSF of a defocused sensor).
-    The stamp size defaults to psf.default_stamp(psf); `self.focus` (FOCUS card)
+    The stamp size defaults to psf.default_stamp (the PSF's default_stamp_px,
+    else 129/257); `self.focus` (FOCUS card)
     is derived from the PSF.
     """
 
@@ -113,7 +114,10 @@ class WCCObservation:
         self.psf_source = resolve_psf(self.sim, None if focus is None else int(focus), psf,
                                       sensorfilter=frame.sensorfilter)
         self.focus = psf_focus(self.psf_source)
-        self.stamp_npix = default_stamp(self.psf_source) if stamp_npix is None else stamp_npix
+        self.stamp_npix = (default_stamp(
+            self.psf_source, self.sim, jitter_sigma_mas,
+            None if wavelength_nm is None else float(wavelength_nm) * 1e-9)
+            if stamp_npix is None else stamp_npix)
         self._psf_cache = {}
         self._halo = None
         self._subs = None    # per component: (rate_map Subgrid, rendered k = 1 Subgrid)
