@@ -12,6 +12,12 @@
   split the same way. One dispersed template per spectral type and half, scaled by
   G. New header cards GRATING, GRSPLITX, GRBEAMR, GRDISP, GRORDERS, SKYBLUE, SKYRED
   and CAT column `blue_fraction`. Needs wcc_etc >= 0.1.2.
+- `wcc_sim.extract_grating_spectrum(field, index)`: the first-order spectrum of one
+  catalogue star of a grating field, as wavelength, F_lambda and its 1-sigma error
+  (plus the star's template spectrum, the electrons and the SNR per column), through
+  `wcc_etc.GratingSimulation.extract_spectrum`. Follows the star's sub-pixel position
+  and, near the split, scales the flux by the fraction of the beam on the half.
+  Needs the wcc_etc release that has `extract_spectrum` (after 0.1.2).
 - Memory guard for image simulations (part of #57): before resampling,
   `WCCObservation.memory_estimate()` estimates peak memory usage during
   resampling and PSF convolution (depends on the PSF stamp size) conservatively.
