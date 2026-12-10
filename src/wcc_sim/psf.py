@@ -101,6 +101,15 @@ def has_wavelength_model(psf):
     return isinstance(psf, AiryPSF) or getattr(psf, "wavelength_scaling", None) == "waves"
 
 
+def unit_weights(wy, wx):
+    """True if (wy, wx) are the weights of a plain PSF's single member (both scalars equal to 1).
+
+    Purpose: lets callers skip the multiplication by the weights for a plain PSF, so its
+    output stays bit-identical to the code before the field-dependent PSF.
+    """
+    return np.ndim(wy) == 0 and np.ndim(wx) == 0 and float(wy) == 1.0 and float(wx) == 1.0
+
+
 def psf_focus(psf):
     """Focus [waves] of a PSF for the metadata (FOCUS card): DefocusPSF.defocus_waves, else 0."""
     if isinstance(psf, DefocusPSF):

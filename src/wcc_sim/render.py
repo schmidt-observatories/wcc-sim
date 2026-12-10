@@ -1,5 +1,6 @@
 """Place PSF stamps on the detector grid and apply the ETC noise model."""
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -9,7 +10,7 @@ from wcc_etc.psfsim import saturation_mask_from_image_e
 from .detectors import saturation_level_e
 from .starflux import sky_and_dark_rates
 
-#: float64 alive at the peak of render_subgrid per detector pixel of the stamp-padded
+#: float64 alive at the peak of Subgrid.render per detector pixel of the stamp-padded
 #: footprint (accumulated output, one phase result, oaconvolve blocks); measured
 #: maximum 11.9 at k = 1 for stamps of 33-1025 px.
 RENDER_FLOATS_PER_PADDED_PIXEL = 12
@@ -96,7 +97,7 @@ def unit_stamp(psf_os, sx, sy, oversample, wing=None, blend=None):
     pixels. With a `wing` model the outer annulus is crossfaded into the smooth
     wing and the scattered-light halo is added (see wing_blend); the flux
     normalisation 1 / wing.flux_norm(half) is left to the caller. Shared by
-    add_star (stars) and render_subgrid (images), so both draw the same stamp.
+    add_star (stars) and resample.Subgrid.render (images), so both draw the same stamp.
     """
     stamp = bin_oversampled(np.roll(psf_os, (sy, sx), axis=(0, 1)), oversample)
     if wing is None:
@@ -153,46 +154,14 @@ def add_star(image, psf_os, x, y, flux_e, oversample, wing=None, floor_e=None,
 
 
 def render_subgrid(sub, psf_k, wing=None, blend=None):
-    """PSF-convolve light on a detector-aligned sub-grid and bin it to detector pixels.
-
-    `sub` is a resample.Subgrid (data per sub-pixel, k sub-pixels per detector
-    pixel, origin y0, x0); `psf_k` is the PSF oversampled by the same k. Polyphase
-    rendering: the sub-pixels at offset (p, q) inside their detector pixel all use
-    the same shifted stamp (unit_stamp), so data[p::k, q::k] is convolved with it
-    and the k*k results are summed. Identical to one add_star(floor_e=None) per
-    sub-pixel, at detector resolution only. No halo is drawn beyond the stamp
-    (as in render_extended). Returns a Subgrid with k = 1 whose origin is shifted
-    by half a stamp (the convolution's border); total_in is passed through.
-    """
-    from scipy.signal import oaconvolve
-
-    from .resample import Subgrid
-
-    k = int(sub.k)
-    if psf_k.shape[0] % k or psf_k.shape[0] != psf_k.shape[1]:
-        raise ValueError(f"PSF shape {psf_k.shape} is not square with a multiple of "
-                         f"k = {k} samples per side")
-    n_stamp = psf_k.shape[0] // k
-    if n_stamp % 2 == 0:
-        raise ValueError(f"PSF stamp must be odd, got {n_stamp} px")
-    half = n_stamp // 2
-    if wing is not None and blend is None:
-        blend = wing_blend(n_stamp, wing)
-    shift = (k - 1) // 2
-    out = None
-    for p in range(k):
-        for q in range(k):
-            stamp = unit_stamp(psf_k, q - shift, p - shift, k, wing, blend)
-            part = oaconvolve(np.asarray(sub.data[p::k, q::k], dtype=float), stamp,
-                              mode="full")
-            out = part if out is None else out + part
-    if wing is not None:
-        out = out / wing.flux_norm(float(half))
-    return Subgrid(out, sub.y0 - half, sub.x0 - half, 1, sub.total_in)
+    """Deprecated alias of resample.Subgrid.render; warns, then returns the same Subgrid."""
+    warnings.warn("render_subgrid is deprecated; use Subgrid.render (wcc_sim.resample)",
+                  DeprecationWarning, stacklevel=2)
+    return sub.render([(psf_k, wing, blend, 1.0, 1.0)])
 
 
 def render_peak_bytes(box, k, stamp_npix):
-    """Estimated peak memory [bytes] while render_subgrid runs; 0 if box is None.
+    """Estimated peak memory [bytes] while Subgrid.render runs; 0 if box is None.
 
     box : (y0, y1, x0, x1) footprint on the detector; ny, nx = its size [detector px]
     k : sub-grid factor; the resampled sub-grid (n_sub values) is kept during rendering

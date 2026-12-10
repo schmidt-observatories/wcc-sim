@@ -5,7 +5,7 @@ where the detector looks (a DetectorFrame: WCS with pointing, offset and pa,
 shape, pixel scale, filter) and how the instrument is set up (focus, jitter,
 PSF wings, scattered-light halo). The PSF is built for whatever sub-grid
 factor k a component needs, the same way simulate_field builds it, and the
-components are rendered with render.render_subgrid and placed into the frame.
+components are rendered with resample.Subgrid.render and placed into the frame.
 
 WCCObservation is the process (e-/s, no exposure time); expose() turns it into
 one exposure, a SimulatedField (the product: ADU, noise, saturation, FITS
@@ -26,8 +26,7 @@ from .extended import MemoryEstimate
 from .fluxrate import band_fluxes, flux_to_rate
 from .pipeline import SimulatedField, _core_wing
 from .psf import default_stamp, psf_focus, psf_key, render_psf, resolve_psf
-from .render import (add_noise_and_digitize, bin_oversampled, render_peak_bytes,
-                     render_subgrid, wing_blend)
+from .render import add_noise_and_digitize, bin_oversampled, render_peak_bytes, wing_blend
 from .scatter import halo_for_sensorfilter
 from .starflux import sky_and_dark_rates
 from .wings import CombinedWing, fit_wing_model
@@ -232,7 +231,7 @@ class WCCObservation:
             for comp in self.components:
                 sub = comp.rate_map(f.wcs, f.shape, f.plate_scale_mas, f.sensorfilter,
                                     k=self.subgrid)
-                cut = None if sub is None else render_subgrid(sub, *self.psf(sub.k))
+                cut = None if sub is None else sub.render([(*self.psf(sub.k), 1.0, 1.0)])
                 self._subs.append((sub, cut))
         return self._subs
 

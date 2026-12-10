@@ -8,6 +8,14 @@
   `wcc_sim.detector_frame` is deprecated: it still returns the same frame but emits a
   `DeprecationWarning`; use `DetectorFrame.from_sensor`. `simulate_field`,
   `simulate_image` and `simulate_grating_field` use the classmethod.
+- New method `wcc_sim.resample.Subgrid.render(members)`: PSF rendering of a sub-grid as
+  a sum over weighted PSF members, `members = [(psf_k, wing, blend, wy, wx)]` with weights
+  per sub-pixel row (wy) and column (wx). A plain PSF is the single member
+  `[(psf_k, wing, blend, 1.0, 1.0)]` and renders exactly as `render.render_subgrid` did
+  (its code is now the private `Subgrid._convolve`). New helper
+  `wcc_sim.psf.unit_weights(wy, wx)`. `render.render_subgrid(sub, psf_k, wing, blend)` is
+  deprecated: it still returns the same `Subgrid` but emits a `DeprecationWarning`; use
+  `sub.render([(psf_k, wing, blend, 1.0, 1.0)])`. `WCCObservation` uses the method.
 - `wcc_sim.simulate_grating_field` (module `wcc_sim.grating`): full-frame slitless
   grating images of a Gaia field on the IMX455 or the HWK4123, built on
   `wcc_etc.grating` (under development there; the design is provisional). The blue
