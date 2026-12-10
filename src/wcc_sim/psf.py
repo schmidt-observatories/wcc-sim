@@ -109,12 +109,16 @@ def default_stamp(psf, sim=None, jitter_sigma_mas=None, wavelength_m=None, *,
 
 
 def has_wavelength_model(psf):
-    """True if the PSF follows ctx.wavelength_m: AiryPSF, or wavelength_scaling "waves".
+    """True if the PSF follows ctx.wavelength_m: AiryPSF, wavelength_scaling "waves", or a
+    PSF that declares it (attribute follows_wavelength = True, e.g. a PSF computed from a
+    WFE map at the requested wavelength).
 
     DefocusPSF ("despace"), "none" and PolychromaticPSF (its own wavelengths)
     give the same PSF at every wavelength: no per-wavelength weighting.
     """
-    return isinstance(psf, AiryPSF) or getattr(psf, "wavelength_scaling", None) == "waves"
+    return (isinstance(psf, AiryPSF)
+            or getattr(psf, "wavelength_scaling", None) == "waves"
+            or getattr(psf, "follows_wavelength", False) is True)
 
 
 def unit_weights(wy, wx):
