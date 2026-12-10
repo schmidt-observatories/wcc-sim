@@ -24,6 +24,9 @@
   both raises `TypeError`. `WCCObservation`, `simulate_field` and `chromatic.effective_psf`
   pass `wavelength_nm`.
 - `psf.has_wavelength_model` also accepts a PSF that declares `follows_wavelength = True`.
+- `DetectorFrame` records where it lies on the sensor: new field `subarray = (y0, x0, ny,
+  nx)`, set by `from_sensor` from `shape`; the WCS reference pixel is the sensor centre in
+  frame pixels (unchanged for frames centred on the sensor).
 - `wcc_sim.simulate_grating_field` (module `wcc_sim.grating`): full-frame slitless
   grating images of a Gaia field on the IMX455 or the HWK4123, built on
   `wcc_etc.grating` (under development there; the design is provisional). The blue
