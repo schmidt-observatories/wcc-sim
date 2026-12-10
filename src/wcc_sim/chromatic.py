@@ -129,7 +129,7 @@ def effective_psf(sim, psf, spectrum=None, oversample=11, stamp_npix=None,
         return render_psf(sim, psf, **kw)
     if n_nodes == 1:
         return render_psf(
-            sim, psf, wavelength_m=effective_wavelength_m(sim, spectrum, ebv=ebv), **kw)
+            sim, psf, wavelength_nm=effective_wavelength_m(sim, spectrum, ebv=ebv) * 1e9, **kw)
     waves_m, weights = band_nodes(sim, spectrum, n_nodes=n_nodes, ebv=ebv)
     return render_psf(sim, PolychromaticPSF(waves_m, weights, base=psf), **kw)
 

@@ -99,7 +99,7 @@ def test_explicit_wavelength_matches_default():
     a = render_oversampled_psf(sim, 0, oversample=3, stamp_npix=33)
     b = render_oversampled_psf(
         sim, 0, oversample=3, stamp_npix=33,
-        wavelength_m=float(sim.sensor.wavelength.to("m").value),
+        wavelength_nm=float(sim.sensor.wavelength.to("nm").value),
     )
     assert np.array_equal(a, b)
 
@@ -110,9 +110,9 @@ def test_longer_wavelength_widens_airy():
 
     sim = make_base_simulation("zwo:r")
     blue = render_oversampled_psf(sim, 0, oversample=3, stamp_npix=33,
-                                  wavelength_m=550e-9)
+                                  wavelength_nm=550.0)
     red = render_oversampled_psf(sim, 0, oversample=3, stamp_npix=33,
-                                 wavelength_m=900e-9)
+                                 wavelength_nm=900.0)
     assert _rms_radius(red) > _rms_radius(blue)
 
 
@@ -165,3 +165,29 @@ def test_centroid_offset_is_warning_free():
         warnings.simplefilter("error")
         dx, dy = centroid_offset(p / p.sum())
     assert abs(dx) < 0.5 and abs(dy) < 0.5
+
+
+@pytest.mark.parametrize("func", ["detector_context", "default_stamp", "render_psf",
+                                  "render_oversampled_psf"])
+def test_wavelength_m_is_deprecated_alias_of_wavelength_nm(func):
+    """The deprecated keyword wavelength_m [m] warns and gives the same wavelength as
+    wavelength_nm [nm] (to rounding of the m -> nm conversion); both at once raise."""
+    import wcc_sim.psf as wp
+    from wcc_etc import AiryPSF
+    from wcc_sim.detectors import make_base_simulation
+
+    sim = make_base_simulation("zwo:r")
+    call = {
+        "detector_context": lambda **kw: wp.detector_context(sim, 33, **kw).wavelength_m,
+        "default_stamp": lambda **kw: wp.default_stamp(AiryPSF(), sim, **kw),
+        "render_psf": lambda **kw: wp.render_psf(sim, AiryPSF(), oversample=3,
+                                                 stamp_npix=33, **kw),
+        "render_oversampled_psf": lambda **kw: wp.render_oversampled_psf(
+            sim, 0, oversample=3, stamp_npix=33, **kw),
+    }[func]
+    new = call(wavelength_nm=700.0)
+    with pytest.warns(DeprecationWarning, match=f"{func}: wavelength_m is deprecated"):
+        old = call(wavelength_m=7e-7)
+    np.testing.assert_allclose(old, new, rtol=1e-12)
+    with pytest.raises(TypeError, match="not also the deprecated wavelength_m"):
+        call(wavelength_nm=700.0, wavelength_m=7e-7)

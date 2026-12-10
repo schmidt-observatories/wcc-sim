@@ -15,6 +15,7 @@ dropped.
 """
 
 import os
+import warnings
 
 import numpy as np
 from scipy.ndimage import shift as _nd_shift
@@ -68,7 +69,20 @@ def check_psf_for(psf, sensorfilter):
         raise ValueError(f"PSF is for sensorfilter {sf!r}, frame is {sensorfilter!r}")
 
 
-def default_stamp(psf, sim=None, jitter_sigma_mas=None, wavelength_m=None):
+def _nm_or_deprecated_m(wavelength_nm, wavelength_m, func):
+    """wavelength_nm [nm], or the deprecated wavelength_m [m] converted to nm (with a
+    DeprecationWarning); TypeError if both are given."""
+    if wavelength_m is None:
+        return wavelength_nm
+    if wavelength_nm is not None:
+        raise TypeError(f"{func}: give wavelength_nm, not also the deprecated wavelength_m")
+    warnings.warn(f"{func}: wavelength_m is deprecated; use wavelength_nm [nm]",
+                  DeprecationWarning, stacklevel=3)
+    return float(wavelength_m) * 1e9
+
+
+def default_stamp(psf, sim=None, jitter_sigma_mas=None, wavelength_m=None, *,
+                  wavelength_nm=None):
     """Default stamp [detector px, odd]: the PSF's own, else 257 for a DefocusPSF, else 129.
 
     A PSF that knows its extent provides a method ``default_stamp_px(ctx)``,
@@ -76,16 +90,18 @@ def default_stamp(psf, sim=None, jitter_sigma_mas=None, wavelength_m=None):
     detector_context; ``ctx.npix`` is the table value below, as a hint). It is
     asked when `sim` is given; its answer must be a positive odd integer.
     Otherwise the table DEFAULT_STAMP: 257 for a DefocusPSF, 129 for any other
-    PSF. Callers keep stamp_npix= as an override.
+    PSF. Callers keep stamp_npix= as an override. `wavelength_nm` [nm] goes into the
+    context (detector_context); `wavelength_m` is deprecated.
 
     Usage: ``default_stamp(psf, sim)``.
     """
+    wavelength_nm = _nm_or_deprecated_m(wavelength_nm, wavelength_m, "default_stamp")
     n = DEFAULT_STAMP[2] if isinstance(psf, DefocusPSF) else DEFAULT_STAMP[0]
     own = getattr(psf, "default_stamp_px", None)
     if own is None or sim is None:
         return n
     m = own(detector_context(sim, n, jitter_sigma_mas=jitter_sigma_mas,
-                             wavelength_m=wavelength_m))
+                             wavelength_nm=wavelength_nm))
     if isinstance(m, bool) or not isinstance(m, (int, np.integer)) or m < 1 or m % 2 == 0:
         raise ValueError(f"{type(psf).__name__}.default_stamp_px must return a positive odd "
                          f"integer, got {m!r}")
@@ -169,14 +185,18 @@ def recenter_on_centroid(psf):
     return out / out.sum()
 
 
-def detector_context(sim, npix, oversample=1, jitter_sigma_mas=None, wavelength_m=None):
+def detector_context(sim, npix, oversample=1, jitter_sigma_mas=None, wavelength_m=None, *,
+                     wavelength_nm=None):
     """DetectorPSFContext of an npix-px stamp on the sim's detector, `oversample` times finer.
 
     Pixel size and plate scale are divided by `oversample`, npix multiplied by
     it; jitter defaults to the telescope's, the wavelength to the sensor's
     central wavelength. With oversample=1 the context is at detector pitch (as
-    passed to a PSF's default_stamp_px).
+    passed to a PSF's default_stamp_px). `wavelength_nm` [nm] is converted here, and only
+    here, into the context's ctx.wavelength_m [m] (the wcc_etc field); `wavelength_m` is
+    deprecated.
     """
+    wavelength_nm = _nm_or_deprecated_m(wavelength_nm, wavelength_m, "detector_context")
     sensor, telescope = sim.sensor, sim.telescope
     if jitter_sigma_mas is None:
         jitter_sigma_mas = float(telescope.jitter_sigma.to("mas").value)
@@ -189,8 +209,8 @@ def detector_context(sim, npix, oversample=1, jitter_sigma_mas=None, wavelength_
         plate_scale_mas=plate_mas / oversample,
         wavelength_m=(
             float(sensor.wavelength.to("m").value)
-            if wavelength_m is None
-            else float(wavelength_m)
+            if wavelength_nm is None
+            else float(wavelength_nm) * 1e-9
         ),
         diameter_m=float(telescope.diameter_primary.to("m").value),
         fnum=float(telescope.f_num),
@@ -200,21 +220,23 @@ def detector_context(sim, npix, oversample=1, jitter_sigma_mas=None, wavelength_
 
 
 def render_psf(sim, psf, oversample=11, stamp_npix=None, jitter_sigma_mas=None,
-               wavelength_m=None):
+               wavelength_m=None, *, wavelength_nm=None):
     """Normalized PSF on a (stamp_npix*oversample)^2 fine grid, centered.
 
     `psf` is any wcc_etc PSFSource. `stamp_npix` defaults to default_stamp(psf, sim, ...).
-    `wavelength_m` overrides the sensor central wavelength (used only by PSFs
-    with a wavelength model, see has_wavelength_model). A DefocusPSF is
-    recentred on its flux centroid (see recenter_on_centroid).
+    `wavelength_nm` [nm] overrides the sensor central wavelength (used only by PSFs
+    with a wavelength model, see has_wavelength_model); `wavelength_m` is deprecated. A
+    DefocusPSF is recentred on its flux centroid (see recenter_on_centroid).
 
     Usage: ``render_psf(sim, sim.default_psf, oversample=11)``.
     """
+    wavelength_nm = _nm_or_deprecated_m(wavelength_nm, wavelength_m, "render_psf")
     if stamp_npix is None:
-        stamp_npix = default_stamp(psf, sim, jitter_sigma_mas, wavelength_m)
+        stamp_npix = default_stamp(psf, sim, jitter_sigma_mas, wavelength_nm=wavelength_nm)
     if stamp_npix % 2 == 0:
         raise ValueError(f"stamp_npix must be odd, got {stamp_npix}")
-    ctx = detector_context(sim, stamp_npix, oversample, jitter_sigma_mas, wavelength_m)
+    ctx = detector_context(sim, stamp_npix, oversample, jitter_sigma_mas,
+                           wavelength_nm=wavelength_nm)
     out = psf.render(ctx)
     if isinstance(psf, DefocusPSF):
         out = recenter_on_centroid(out)
@@ -223,16 +245,18 @@ def render_psf(sim, psf, oversample=11, stamp_npix=None, jitter_sigma_mas=None,
 
 def render_oversampled_psf(
     sim, focus, oversample=11, stamp_npix=None, jitter_sigma_mas=None,
-    wavelength_m=None,
+    wavelength_m=None, *, wavelength_nm=None,
 ):
     """Normalized PSF on a (stamp_npix*oversample)^2 fine grid, centered.
 
-    `wavelength_m` overrides the sensor central wavelength (Airy path only;
-    DefocusPSF is a fixed Huygens image and ignores wavelength). Defocus
+    `wavelength_nm` [nm] overrides the sensor central wavelength (Airy path only;
+    DefocusPSF is a fixed Huygens image and ignores wavelength); `wavelength_m` is
+    deprecated. Defocus
     PSFs are recentred on their flux centroid (see recenter_on_centroid).
     The focus route of render_psf, kept for wcc_phot and older callers.
     """
+    wavelength_nm = _nm_or_deprecated_m(wavelength_nm, wavelength_m, "render_oversampled_psf")
     return render_psf(
         sim, make_psf_source(focus), oversample=oversample, stamp_npix=stamp_npix,
-        jitter_sigma_mas=jitter_sigma_mas, wavelength_m=wavelength_m,
+        jitter_sigma_mas=jitter_sigma_mas, wavelength_nm=wavelength_nm,
     )

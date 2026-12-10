@@ -114,8 +114,7 @@ class WCCObservation:
                                       sensorfilter=frame.sensorfilter)
         self.focus = psf_focus(self.psf_source)
         self.stamp_npix = (default_stamp(
-            self.psf_source, self.sim, jitter_sigma_mas,
-            None if wavelength_nm is None else float(wavelength_nm) * 1e-9)
+            self.psf_source, self.sim, jitter_sigma_mas, wavelength_nm=wavelength_nm)
             if stamp_npix is None else stamp_npix)
         self._psf_cache = {}
         self._halo = None
@@ -146,10 +145,9 @@ class WCCObservation:
         halo, exactly as in simulate_field.
         """
         if k not in self._psf_cache:
-            wave_m = None if self.wavelength_nm is None else float(self.wavelength_nm) * 1e-9
             psf_k = render_psf(
                 self.sim, self.psf_source, oversample=k, stamp_npix=self.stamp_npix,
-                jitter_sigma_mas=self.jitter_sigma_mas, wavelength_m=wave_m)
+                jitter_sigma_mas=self.jitter_sigma_mas, wavelength_nm=self.wavelength_nm)
             wing = blend = None
             if self.wings:
                 wing = fit_wing_model(bin_oversampled(psf_k, k))

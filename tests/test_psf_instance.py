@@ -111,8 +111,9 @@ def test_default_stamp_asks_the_psf(sim, airy_array):
     assert ctx.npix == 129
     assert ctx.pixel_size_um == pytest.approx(float(sim.sensor.pixel_size.value))
     assert ctx.wavelength_m == pytest.approx(float(sim.sensor.wavelength.to("m").value))
-    default_stamp(p, sim, jitter_sigma_mas=3.0, wavelength_m=6.5e-7)
-    assert (p.seen[-1].jitter_sigma_mas, p.seen[-1].wavelength_m) == (3.0, 6.5e-7)
+    default_stamp(p, sim, jitter_sigma_mas=3.0, wavelength_nm=650.0)
+    assert p.seen[-1].jitter_sigma_mas == 3.0
+    assert p.seen[-1].wavelength_m == pytest.approx(6.5e-7, rel=1e-15)
     for bad in (200, 0, -3, 201.0, True, None):
         p.stamp = bad
         with pytest.raises(ValueError, match="positive odd integer"):

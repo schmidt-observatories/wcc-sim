@@ -53,7 +53,7 @@ def test_single_node_is_monochromatic_at_the_effective_wavelength():
     spec = _spectrum("G2V")
     pivot = render_oversampled_psf(sim, 0, oversample=OS, stamp_npix=STAMP)
     mono = render_oversampled_psf(sim, 0, oversample=OS, stamp_npix=STAMP,
-                                  wavelength_m=effective_wavelength_m(sim, spec))
+                                  wavelength_nm=effective_wavelength_m(sim, spec) * 1e9)
     eff = effective_psf(sim, 0, spec, oversample=OS, stamp_npix=STAMP, n_nodes=1)
     assert np.array_equal(eff, mono)
     assert not np.array_equal(eff, pivot)

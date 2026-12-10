@@ -350,15 +350,14 @@ def simulate_field(
         fallback = np.array([], dtype=bool)
 
     n_stamp = (stamp_npix if stamp_npix is not None else default_stamp(
-        psf, sim, jitter_sigma_mas,
-        None if wavelength_nm is None else float(wavelength_nm) * 1e-9))
+        psf, sim, jitter_sigma_mas, wavelength_nm=wavelength_nm))
     psf_os = render_psf(
         sim,
         psf,
         oversample=oversample,
         stamp_npix=n_stamp,
         jitter_sigma_mas=jitter_sigma_mas,
-        wavelength_m=None if wavelength_nm is None else float(wavelength_nm) * 1e-9,
+        wavelength_nm=wavelength_nm,
     )
     psf_wavelength_nm = (
         float(sim.sensor.wavelength.to("nm").value)

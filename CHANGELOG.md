@@ -16,6 +16,13 @@
   `wcc_sim.psf.unit_weights(wy, wx)`. `render.render_subgrid(sub, psf_k, wing, blend)` is
   deprecated: it still returns the same `Subgrid` but emits a `DeprecationWarning`; use
   `sub.render([(psf_k, wing, blend, 1.0, 1.0)])`. `WCCObservation` uses the method.
+- Wavelengths in nm throughout: `psf.detector_context`, `psf.default_stamp`,
+  `psf.render_psf` and `psf.render_oversampled_psf` take the keyword-only
+  `wavelength_nm` [nm]; `detector_context` is the only place that converts it into the
+  wcc_etc context field `ctx.wavelength_m` [m]. Their keyword `wavelength_m` [m] is
+  deprecated: it still works (also positionally) but emits a `DeprecationWarning`; giving
+  both raises `TypeError`. `WCCObservation`, `simulate_field` and `chromatic.effective_psf`
+  pass `wavelength_nm`.
 - `wcc_sim.simulate_grating_field` (module `wcc_sim.grating`): full-frame slitless
   grating images of a Gaia field on the IMX455 or the HWK4123, built on
   `wcc_etc.grating` (under development there; the design is provisional). The blue
