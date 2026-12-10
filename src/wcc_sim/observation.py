@@ -246,9 +246,19 @@ class WCCObservation:
             for comp in self.components:
                 sub = comp.rate_map(f.wcs, f.shape, f.plate_scale_mas, f.sensorfilter,
                                     k=self.subgrid)
-                cut = None if sub is None else sub.render([(*self.psf(sub.k), 1.0, 1.0)])
+                cut = None if sub is None else sub.render(self._weighted_members(sub))
                 self._subs.append((sub, cut))
         return self._subs
+
+    def _weighted_members(self, sub):
+        """Members of Subgrid.render for one sub-grid: rendered member PSFs and their
+        weights at the sub-pixel centres y0 + (i + 1/2)/k - 1/2 (frame coordinates)."""
+        k = int(sub.k)
+        ny, nx = sub.data.shape
+        rows = sub.y0 + (np.arange(ny) + 0.5) / k - 0.5
+        cols = sub.x0 + (np.arange(nx) + 0.5) / k - 0.5
+        return [(*self.psf(k, j), wy, wx)
+                for j, _, wy, wx in self.frame.psf_members(self.psf_source, rows, cols)]
 
     def rate_cutouts(self):
         """One detector-resolution Subgrid (k = 1, e-/s per pixel) per component.

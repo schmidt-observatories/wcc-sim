@@ -52,16 +52,17 @@ class MixedPSF(PSFSource):
 
 class StandIn(PSFSource):
     """Two members, a narrow and a broad Gaussian; the weight of the broad one rises linearly
-    with the sensor column, w1 = x / (nx - 1), w0 = 1 - w1 (rows do not matter). Records the
-    sensor positions it is asked at."""
+    with the sensor column over `ramp` (default: the whole sensor), w0 = 1 - w1 (rows do not
+    matter). Records the sensor positions it is asked at."""
 
     position_dependent = True
     scheme = "bilinear"
     n_members = 2
 
-    def __init__(self, sensorfilter=SF, sigmas_um=(4.0, 12.0)):
+    def __init__(self, sensorfilter=SF, sigmas_um=(4.0, 12.0), ramp=None):
         g = get_geometry(sensorfilter)
         self.ny, self.nx = g.ny, g.nx
+        self.ramp = (0.0, g.nx - 1.0) if ramp is None else ramp   # sensor columns of w1 = 0, 1
         self._members = [GaussPSF(s) for s in sigmas_um]
         self.seen = []
 
@@ -69,7 +70,8 @@ class StandIn(PSFSource):
         return self._members[j]
 
     def _w1(self, x):
-        return np.clip(np.asarray(x, dtype=float) / (self.nx - 1), 0.0, 1.0)
+        lo, hi = self.ramp
+        return np.clip((np.asarray(x, dtype=float) - lo) / (hi - lo), 0.0, 1.0)
 
     def weighted_members(self, *, ys, xs):
         ys, xs = np.asarray(ys, dtype=float), np.asarray(xs, dtype=float)
@@ -313,3 +315,63 @@ def test_psf_of_member_j_renders_that_member():
     expect = render_psf(obs.sim, s.member(1), oversample=3, stamp_npix=15)
     assert np.array_equal(psf_k, expect)
     assert obs._subgrid_ks() == [3]
+
+
+# --- WCCObservation renders images through DetectorFrame.psf_members ---------------------
+
+def _point_component(frame, x, y, n=11):
+    """An image with one bright pixel that lands at frame pixel (x, y)."""
+    from astropy.wcs import WCS
+
+    from wcc_sim.fitsimage import ImageInput
+    from wcc_sim.imagesource import SkyImageComponent
+
+    sky = frame.wcs.pixel_to_world(x, y)
+    w = WCS(naxis=2)
+    w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    w.wcs.crval = [sky.ra.deg, sky.dec.deg]
+    w.wcs.crpix = [(n + 1) / 2, (n + 1) / 2]
+    s = 5.58 / 3.6e6
+    w.wcs.cd = [[-s, 0.0], [0.0, s]]
+    h = w.to_header()
+    h["BUNIT"] = "Jy/pixel"
+    data = np.zeros((n, n))
+    data[n // 2, n // 2] = 1e-3
+    return SkyImageComponent(ImageInput.from_fits((data, h)))
+
+
+def test_plain_psf_renders_through_one_member():
+    obs = _observation(AiryPSF())
+    sub = obs._rendered()[0][0]
+    members = obs._weighted_members(sub)
+    psf_k, wing, blend = obs.psf(sub.k)
+    assert len(members) == 1
+    assert members[0][0] is psf_k and members[0][1] is wing and members[0][2] is blend
+    assert members[0][3:] == (1.0, 1.0)
+    assert np.array_equal(obs.rate_cutouts()[0].data,
+                          sub.render([(psf_k, wing, blend, 1.0, 1.0)]).data)
+
+
+@pytest.mark.parametrize("x", [12.0, 48.0])
+def test_point_source_renders_with_the_mixture_at_its_position(x):
+    """Two very different members; a point source left or right of the frame centre gets
+    the mixture of its own position, and the total stays within the members' totals."""
+    from wcc_sim.observation import WCCObservation
+
+    frame = DetectorFrame.from_sensor(SF, (RA0, DEC0), shape=(61, 61))
+    x0 = frame.subarray[1]
+    s = StandIn(sigmas_um=(3.0, 15.0), ramp=(x0 + 5.0, x0 + 55.0))
+    comp = _point_component(frame, x, 30.0)
+
+    def image(psf):
+        return WCCObservation(comp, frame, psf=psf, stamp_npix=15, wings=False,
+                              scatter=False).rate_image().astype(float)
+
+    mixed, p0, p1 = image(s), image(s.member(0)), image(s.member(1))
+    w1 = float(s._w1(x + x0))
+    expect = (1.0 - w1) * p0 + w1 * p1
+    np.testing.assert_allclose(mixed, expect, atol=2e-3 * expect.max())
+    wrong = w1 * p0 + (1.0 - w1) * p1                # the other side's mixture
+    assert np.abs(mixed - wrong).max() > 0.05 * expect.max()
+    lo, hi = sorted((p0.sum(), p1.sum()))
+    assert lo * (1 - 1e-6) <= mixed.sum() <= hi * (1 + 1e-6)
