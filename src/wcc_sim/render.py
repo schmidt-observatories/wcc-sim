@@ -179,14 +179,66 @@ def render_peak_bytes(box, k, stamp_npix):
 
 def render_scene(shape, xs, ys, fluxes_e, psf_os, oversample, wing=None,
                  floor_e=None):
-    """Sum of PSF stamps (e-) for all stars on a float32 (ny, nx) grid."""
+    """Sum of PSF stamps (e-) for all stars on a float32 (ny, nx) grid.
+
+    Every star gets the same PSF, placed to 1/oversample px and scaled to its flux; with
+    a wing model, its wing is continued beyond the stamp down to a floor.
+
+    Parameters
+    ----------
+    shape : (int, int)
+        (ny, nx) [px], size of the returned image (the frame).
+    xs, ys : float or 1-D array
+        Star positions [px] on that image, column (x) and row (y), 0-based with integers at
+        pixel centres; equal length. A star whose stamp misses the image is skipped; a
+        stamp at the edge is clipped.
+    fluxes_e : float or 1-D array
+        Total flux of each star [e-] (rate x exposure time), one value per star.
+    psf_os : 2-D array
+        PSF stamp oversampled by `oversample`: square, n_stamp * oversample samples per
+        side (n_stamp odd, the stamp size in detector pixels), normalised to sum 1; the
+        same for all stars.
+    oversample : int
+        Samples per detector pixel of `psf_os` (odd); the step of the sub-pixel placement
+        is 1/oversample px.
+    wing : wcc_sim.wings.WingModel or CombinedWing, optional
+        Wing model of `psf_os`: the stamp's outer annulus is crossfaded into it, the
+        scattered-light halo (CombinedWing) is added, and each star's flux is divided by
+        wing.flux_norm so that stamp and wing together carry it. None draws the bare
+        stamp.
+    floor_e : None, float or 1-D array, optional
+        Where each star's wing beyond the stamp ends [e-/px]: it is drawn out to the
+        radius where flux x wing profile falls to the star's floor. None: no wing beyond
+        the stamp; a float: the same floor for all stars; an array: one floor per star,
+        same length as `fluxes_e`. A field-dependent PSF renders each member j with
+        floor_e x w_j, so that its wing ends where the star's whole wing reaches the floor.
+        Ignored without `wing`.
+
+    Returns
+    -------
+    numpy.ndarray
+        float32, shape `shape`: the summed star light [e- per detector pixel], noise-free;
+        sky, dark, noise and digitisation are added later (add_noise_and_digitize).
+
+    Raises
+    ------
+    ValueError
+        `floor_e` given per star with a shape other than that of `fluxes_e`.
+    """
     image = np.zeros(shape, dtype=np.float32)
     blend = None
     if wing is not None:
         blend = wing_blend(psf_os.shape[0] // oversample, wing)
-    for x, y, f in zip(np.atleast_1d(xs), np.atleast_1d(ys), np.atleast_1d(fluxes_e)):
+    fluxes = np.atleast_1d(fluxes_e)
+    if floor_e is None or np.ndim(floor_e) == 0:
+        floors = [floor_e] * len(fluxes)
+    else:
+        floors = np.asarray(floor_e, dtype=float)
+        if floors.shape != fluxes.shape:
+            raise ValueError(f"floor_e has shape {floors.shape}, fluxes {fluxes.shape}")
+    for x, y, f, fl in zip(np.atleast_1d(xs), np.atleast_1d(ys), fluxes, floors):
         add_star(image, psf_os, float(x), float(y), float(f), oversample,
-                 wing=wing, floor_e=floor_e, blend=blend)
+                 wing=wing, floor_e=None if fl is None else float(fl), blend=blend)
     return image
 
 

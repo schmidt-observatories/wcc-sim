@@ -248,3 +248,39 @@ def test_psf_members_refuses_frames_off_the_sensor():
     with pytest.raises(ValueError, match="no subarray"):
         bare.sensor_offset()
     assert big.psf_members(AiryPSF(), [0.0], [0.0])[0][2:] == (1.0, 1.0)   # plain: allowed
+
+
+# --- render_scene: floor_e per star ------------------------------------------------------
+
+def _scene_inputs():
+    from wcc_sim.render import bin_oversampled
+    from wcc_sim.wings import fit_wing_model
+
+    k, n = 5, 15
+    yy, xx = np.mgrid[:n * k, :n * k]
+    c = (n * k - 1) / 2
+    r = np.hypot(yy - c, xx - c) / k
+    psf = (1 + (r / 1.5) ** 2) ** -2.5
+    psf /= psf.sum()
+    wing = fit_wing_model(bin_oversampled(psf, k))
+    xs, ys = np.array([20.3, 40.0, 61.7]), np.array([30.1, 50.5, 22.0])
+    return psf, k, wing, xs, ys, np.array([2e5, 5e6, 8e4])
+
+
+def test_render_scene_floor_per_star_equals_scalar_floor():
+    from wcc_sim.render import render_scene
+
+    psf, k, wing, xs, ys, fl = _scene_inputs()
+    a = render_scene((80, 90), xs, ys, fl, psf, k, wing=wing, floor_e=3.0)
+    b = render_scene((80, 90), xs, ys, fl, psf, k, wing=wing, floor_e=np.full(3, 3.0))
+    assert np.array_equal(a, b)
+    c = render_scene((80, 90), xs, ys, fl, psf, k, wing=wing, floor_e=np.array([3.0, 30.0, 3.0]))
+    assert not np.array_equal(a, c)              # the floors do act per star
+
+
+def test_render_scene_floor_of_wrong_length_raises():
+    from wcc_sim.render import render_scene
+
+    psf, k, wing, xs, ys, fl = _scene_inputs()
+    with pytest.raises(ValueError, match="floor_e has shape"):
+        render_scene((80, 90), xs, ys, fl, psf, k, wing=wing, floor_e=np.ones(2))
