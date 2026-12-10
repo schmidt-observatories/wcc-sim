@@ -407,3 +407,53 @@ def test_no_stars_with_a_position_dependent_psf_gives_an_empty_source_image(cann
                          psf=StandIn())
     assert res.image_clean.shape == (64, 64)
     assert np.ptp(res.image_clean) == 0.0
+
+
+# --- detector ------------------------------------------------------------------------------
+
+def test_detector_identity_and_wrapper():
+    from wcc_sim.detectors import Detector, make_base_simulation
+    from wcc_sim.render import add_noise_and_digitize
+
+    sim = make_base_simulation(SF)
+    det = Detector(sim)
+    img = np.arange(6.0).reshape(2, 3)
+    assert det.respond(img) is img and det.is_identity_response
+    assert det.cache_key() == ("identity",)
+    src = np.full((4, 5), 100.0, dtype=np.float32)
+    src[1, 2] = 1e7                                       # one saturated pixel
+    for add_noise in (True, False):
+        a = det.read_out(src, 10.0, 2, np.random.default_rng(5), add_noise=add_noise)
+        b = add_noise_and_digitize(src, sim, 10.0, 2, np.random.default_rng(5),
+                                   add_noise=add_noise)
+        for key in ("image_clean", "image_e", "image_adu", "satmask"):
+            assert np.array_equal(a[key], b[key]), key
+    sky = np.full((4, 5), 3.0)
+    c = det.read_out(src, 10.0, 1, np.random.default_rng(0), add_noise=False, sky=sky)
+    d = add_noise_and_digitize(src, sim, 10.0, 1, np.random.default_rng(0), add_noise=False,
+                               sky=sky)
+    assert np.array_equal(c["image_clean"], d["image_clean"])
+    with pytest.raises(ValueError):
+        det.read_out(src, 10.0, 0, np.random.default_rng(0))
+
+
+def test_detector_response_acts_on_sources_and_sky_not_on_dark():
+    from wcc_sim.detectors import Detector, make_base_simulation
+    from wcc_sim.starflux import sky_and_dark_rates
+
+    class Doubling(Detector):
+        is_identity_response = False
+        calls = 0
+
+        def respond(self, light_e):
+            type(self).calls += 1
+            return 2.0 * light_e
+
+    sim = make_base_simulation(SF)
+    sky, dark = sky_and_dark_rates(sim)
+    src = np.full((4, 5), 100.0, dtype=np.float32)
+    out = Doubling(sim).read_out(src, 10.0, 1, np.random.default_rng(0), add_noise=False)
+    expect = 2.0 * (100.0 + sky * 10.0) + dark * 10.0
+    np.testing.assert_allclose(out["image_clean"], expect, rtol=1e-6)
+    assert Doubling.calls == 1
+

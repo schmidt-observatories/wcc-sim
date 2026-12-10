@@ -4,11 +4,8 @@ import warnings
 from dataclasses import dataclass
 
 import numpy as np
-from astropy import units as u
-from wcc_etc.psfsim import saturation_mask_from_image_e
 
-from .detectors import saturation_level_e
-from .starflux import sky_and_dark_rates
+from .detectors import Detector
 
 #: float64 alive at the peak of Subgrid.render per detector pixel of the stamp-padded
 #: footprint (accumulated output, one phase result, oaconvolve blocks); measured
@@ -263,46 +260,11 @@ def add_noise_and_digitize(image_sources_e, sim, exptime, n_reads, rng, add_nois
                            sky=None):
     """Apply sky+dark, per-frame saturation, Poisson + read noise, ADU conversion.
 
-    ETC semantics (wcc_etc.simulation): read-noise variance scales with
-    n_reads; saturation is evaluated on the per-frame expectation. `sky`
-    [e-/s/pix, scalar or array broadcastable to the image] replaces the sky rate
-    of `sim` (the grating sky differs between the two halves).
+    Wrapper of detectors.Detector(sim).read_out, which holds the noise model: ETC semantics
+    (wcc_etc.simulation), read-noise variance scales with n_reads, saturation is evaluated
+    on the per-frame expectation. `sky` [e-/s/pix, scalar or array broadcastable to the
+    image] replaces the sky rate of `sim` (the grating sky differs between the two halves).
+    Returns a dict with image_clean, image_e, image_adu (float32) and satmask (bool).
     """
-    n_reads = int(n_reads)
-    if n_reads < 1:
-        raise ValueError(f"n_reads must be >= 1, got {n_reads}")
-    sensor = sim.sensor
-    gain = float(sensor.gain.to(u.electron / u.ct).value)
-    read_noise = float(sensor.read_noise.value)
-    adc_max = float(sensor.adc_max.to(u.ct).value)
-    bias = float(sensor.bias_level.to(u.ct).value)
-    sim_sky, dark = sky_and_dark_rates(sim)
-    if sky is None:
-        sky = sim_sky
-
-    image_clean = image_sources_e + np.asarray((sky + dark) * exptime, dtype=np.float32)
-
-    per_frame = image_clean / n_reads
-    satmask = saturation_mask_from_image_e(sensor, per_frame)
-
-    cap_frame_e = saturation_level_e(sensor)
-    expectation = np.minimum(image_clean, np.float32(n_reads * cap_frame_e))
-
-    if add_noise:
-        image_e = rng.poisson(expectation.astype(np.float64)).astype(np.float32)
-        image_e += rng.normal(
-            0.0, read_noise * np.sqrt(n_reads), size=image_e.shape
-        ).astype(np.float32)
-    else:
-        # the delivered frame respects the well ceiling with or without noise
-        image_e = expectation.astype(np.float32)
-
-    image_adu = np.clip(image_e / gain + bias, 0.0, n_reads * adc_max).astype(
-        np.float32
-    )
-    return {
-        "image_clean": image_clean.astype(np.float32),
-        "image_e": image_e,
-        "image_adu": image_adu,
-        "satmask": np.asarray(satmask, dtype=bool),
-    }
+    return Detector(sim).read_out(image_sources_e, exptime, n_reads, rng,
+                                  add_noise=add_noise, sky=sky)

@@ -28,7 +28,7 @@ require_wcc_etc()
 from .catalog import empty_catalog  # noqa: E402,F401
 from .extended import GalSimComponent, ImageComponent, SersicComponent  # noqa: E402,F401
 from .pipeline import SimulatedField, simulate_field  # noqa: E402,F401
-from .detectors import DetectorFrame, detector_frame  # noqa: E402,F401
+from .detectors import Detector, DetectorFrame, detector_frame  # noqa: E402,F401
 from .imagesim import simulate_image  # noqa: E402,F401
 from .grating import simulate_grating_field  # noqa: E402,F401
 from .imagesource import SkyImageComponent  # noqa: E402,F401

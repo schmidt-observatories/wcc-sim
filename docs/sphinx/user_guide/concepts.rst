@@ -47,7 +47,7 @@ own module and can also be used stand-alone (all are documented in the
    5. Add noise, digitize        sky and dark, the per-frame full-well/ADC
         │                        ceiling, Poisson and read noise, gain and
         │                        bias to ADU
-        │                                    [render.add_noise_and_digitize]
+        │                                    [detectors.Detector.read_out]
         ▼
    6. The result                 SimulatedField: image_adu / image_e /
                                  image_clean / satmask / wcs / catalog /

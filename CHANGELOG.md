@@ -36,6 +36,13 @@
 - `WCCObservation.psf(k, j=0)`: rendered PSF per sub-grid factor and PSF member.
 - `WCCObservation` and `simulate_field` render position-dependent PSFs (an object with
   `weighted_members`) member by member; plain PSFs render exactly as before.
+- New class `wcc_sim.Detector(sim)` (module `wcc_sim.detectors`): the detector behind the
+  optics. `respond(light_e)` is its response to the light (identity for now; later charge
+  diffusion, flat field); `read_out(sources_e, exptime, n_reads, rng, add_noise=True,
+  sky=None)` computes `image_clean = respond(sources + sky * t) + dark * t`, then
+  saturation, Poisson and read noise and ADU, as `add_noise_and_digitize` did.
+  `render.add_noise_and_digitize` is now a wrapper of `Detector(sim).read_out` (same
+  results).
 - `wcc_sim.simulate_grating_field` (module `wcc_sim.grating`): full-frame slitless
   grating images of a Gaia field on the IMX455 or the HWK4123, built on
   `wcc_etc.grating` (under development there; the design is provisional). The blue

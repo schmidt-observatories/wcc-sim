@@ -1,4 +1,4 @@
-"""Detector geometry for the WCC focal plane (array dims live here, not in wcc_etc)."""
+"""Detector geometry and read-out for the WCC focal plane (array dims live here, not in wcc_etc)."""
 
 import warnings
 from dataclasses import dataclass
@@ -11,8 +11,10 @@ from astropy.coordinates import SkyCoord
 from astropy.wcs import WCS
 from wcc_etc import Simulation
 from wcc_etc.io import KIND_NAMES, SENSORFILTER_FOCUS
+from wcc_etc.psfsim import saturation_mask_from_image_e
 from wcc_etc.scene import get_scene
 
+from .starflux import sky_and_dark_rates
 from .wcsutil import build_wcs
 
 # Full-frame pixel counts (manufacturer values; wcc_etc Sensor only stores area).
@@ -230,3 +232,86 @@ def detector_frame(sensorfilter, centre, offset_arcsec=(0.0, 0.0), pa=0.0, shape
                   DeprecationWarning, stacklevel=2)
     return DetectorFrame.from_sensor(sensorfilter, centre, offset_arcsec=offset_arcsec,
                                      pa=pa, shape=shape)
+
+
+
+
+class Detector:
+    """The detector behind the optics: response to the light, dark current, per-frame
+    saturation, Poisson and read noise, digitisation, for one simulation (sensor, gain mode).
+
+    The response (charge diffusion, flat field) is linear and acts on the light, sources +
+    sky, before dark current is added; it is the identity for now. Sky is light, not a
+    detector property, and comes from the simulation unless the caller passes it.
+
+    Usage: ``Detector(sim).read_out(image_e, exptime, n_reads, np.random.default_rng(1))``.
+    """
+
+    is_identity_response = True   # True until a response component (kernel, flat field) is set
+
+    def __init__(self, sim):
+        self.sim = sim
+
+    def respond(self, light_e):
+        """The light image [e- or e-/s per pixel] after the detector response, same shape."""
+        return light_e
+
+    def cache_key(self):
+        return ("identity",)
+
+    def read_out(self, sources_e, exptime, n_reads, rng, add_noise=True, sky=None):
+        """Read out one exposure of the noise-free source image `sources_e` [e- per pixel].
+
+        image_clean = respond(sources + sky * t) + dark * t (t = exptime); saturation is
+        evaluated on the per-frame expectation and the delivered frame is capped at the well
+        (with or without noise); Poisson + read noise (variance scaling with n_reads, ETC
+        semantics); ADU = e- / gain + bias, clipped to the ADC range. `sky` [e-/s/pix, scalar
+        or array broadcastable to the image] replaces the sky rate of the simulation (the
+        grating sky differs between its two halves). An identity response keeps the
+        expression sources + (sky + dark) * t (bit-identical to the former
+        add_noise_and_digitize). Returns a dict with image_clean, image_e, image_adu
+        (float32) and satmask (bool).
+        """
+        n_reads = int(n_reads)
+        if n_reads < 1:
+            raise ValueError(f"n_reads must be >= 1, got {n_reads}")
+        sensor = self.sim.sensor
+        gain = float(sensor.gain.to(u.electron / u.ct).value)
+        read_noise = float(sensor.read_noise.value)
+        adc_max = float(sensor.adc_max.to(u.ct).value)
+        bias = float(sensor.bias_level.to(u.ct).value)
+        sim_sky, dark = sky_and_dark_rates(self.sim)
+        if sky is None:
+            sky = sim_sky
+
+        if self.is_identity_response:
+            image_clean = sources_e + np.asarray((sky + dark) * exptime, dtype=np.float32)
+        else:
+            light = sources_e + np.asarray(sky * exptime, dtype=np.float32)
+            image_clean = (np.asarray(self.respond(light), dtype=np.float32)
+                           + np.float32(dark * exptime))
+
+        per_frame = image_clean / n_reads
+        satmask = saturation_mask_from_image_e(sensor, per_frame)
+
+        cap_frame_e = saturation_level_e(sensor)
+        expectation = np.minimum(image_clean, np.float32(n_reads * cap_frame_e))
+
+        if add_noise:
+            image_e = rng.poisson(expectation.astype(np.float64)).astype(np.float32)
+            image_e += rng.normal(
+                0.0, read_noise * np.sqrt(n_reads), size=image_e.shape
+            ).astype(np.float32)
+        else:
+            # the delivered frame respects the well ceiling with or without noise
+            image_e = expectation.astype(np.float32)
+
+        image_adu = np.clip(image_e / gain + bias, 0.0, n_reads * adc_max).astype(
+            np.float32
+        )
+        return {
+            "image_clean": image_clean.astype(np.float32),
+            "image_e": image_e,
+            "image_adu": image_adu,
+            "satmask": np.asarray(satmask, dtype=bool),
+        }
