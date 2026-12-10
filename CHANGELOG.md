@@ -27,6 +27,8 @@
 - `DetectorFrame` records where it lies on the sensor: new field `subarray = (y0, x0, ny,
   nx)`, set by `from_sensor` from `shape`; the WCS reference pixel is the sensor centre in
   frame pixels (unchanged for frames centred on the sensor).
+- FITS cards `SUBSTRT1/2`, `SUBSIZE1/2` (JWST convention) for frames that are whole-pixel
+  windows on the sensor; `RA_PNT`/`DEC_PNT` are documented as the sensor centre.
 - `wcc_sim.simulate_grating_field` (module `wcc_sim.grating`): full-frame slitless
   grating images of a Gaia field on the IMX455 or the HWK4123, built on
   `wcc_etc.grating` (under development there; the design is provisional). The blue

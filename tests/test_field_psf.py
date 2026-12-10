@@ -94,3 +94,40 @@ def test_window_from_subarray_matches_the_full_frame(pa):
     x, y = win.wcs.world_to_pixel(full.wcs.pixel_to_world((g.nx - 1) / 2.0, (g.ny - 1) / 2.0))
     assert x == pytest.approx((g.nx - 1) / 2.0 - 3000, abs=1e-8)
     assert y == pytest.approx((g.ny - 1) / 2.0 - 200, abs=1e-8)
+
+
+# --- subarray cards SUBSTRT1/2, SUBSIZE1/2 -----------------------------------------------
+
+def _cards(frame):
+    from wcc_sim.fitswriter import _header_from
+    return _header_from(frame.subarray_params(), frame.wcs)
+
+
+def test_subarray_cards_of_integer_windows():
+    g = get_geometry(SF)
+    full = DetectorFrame.from_sensor(SF, (RA0, DEC0))
+    assert full.subarray_params() == {"subarray_start_x": 1, "subarray_start_y": 1,
+                                      "subarray_size_x": g.nx, "subarray_size_y": g.ny}
+    ny, nx = g.ny - 2 * 7, g.nx - 2 * 5                      # even size differences
+    centred = DetectorFrame.from_sensor(SF, (RA0, DEC0), shape=(ny, nx))
+    h = _cards(centred)
+    assert (h["SUBSTRT1"], h["SUBSTRT2"], h["SUBSIZE1"], h["SUBSIZE2"]) == (6, 8, nx, ny)
+    win = DetectorFrame._from_subarray(g, SF, (RA0, DEC0), (0.0, 0.0), 0.0,
+                                       (200, 3000, 101, 101))
+    h = _cards(win)
+    assert (h["SUBSTRT1"], h["SUBSTRT2"], h["SUBSIZE1"], h["SUBSIZE2"]) == (3001, 201, 101, 101)
+
+
+def test_no_subarray_cards_off_the_pixel_grid_or_beyond_the_sensor():
+    g = get_geometry(SF)
+    odd = DetectorFrame.from_sensor(SF, (RA0, DEC0), shape=(g.ny - 1, g.nx - 3))
+    big = DetectorFrame.from_sensor(SF, (RA0, DEC0), shape=(g.ny + 2, g.nx))
+    for f in (odd, big):
+        assert f.subarray_params() == {}
+        assert "SUBSTRT1" not in _cards(f)
+
+
+def test_pointing_cards_name_the_sensor_center():
+    from wcc_sim.fitswriter import _CARDS
+    assert _CARDS["ra"][1].endswith("sensor center")
+    assert _CARDS["dec"][1].endswith("sensor center")

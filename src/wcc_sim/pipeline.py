@@ -532,6 +532,7 @@ def simulate_field(
     if offset != (0.0, 0.0):   # only then: unchanged cards for the default pointing
         params.update(centre_ra=centre[0], centre_dec=centre[1],
                       offset_ra_arcsec=offset[0], offset_dec_arcsec=offset[1])
+    params.update(frame.subarray_params())
 
     result = SimulatedField(
         image_adu=out["image_adu"],

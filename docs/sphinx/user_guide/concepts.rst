@@ -119,7 +119,7 @@ details and the CLI flag names are on the :doc:`../cli` page.
    * - Parameter
      - Meaning
    * - ``ra, dec``
-     - Pointing of the array center [deg, ICRS].
+     - Pointing of the sensor center [deg, ICRS].
    * - ``sensorfilter``
      - ``wcc_etc`` sensor:filter key, e.g. ``zwo:r``, ``qcmos:bb``.
    * - ``focus``

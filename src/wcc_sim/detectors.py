@@ -163,6 +163,26 @@ class DetectorFrame(NamedTuple):
                    (float(centre[0]), float(centre[1])),
                    (float(offset_arcsec[0]), float(offset_arcsec[1])), subarray)
 
+    def _lies_on_sensor(self):
+        """True if the subarray lies wholly on the sensor (any origin, integer or not)."""
+        y0, x0, ny, nx = self.subarray
+        geom = _cached_geometry(self.sensorfilter)
+        return y0 >= 0 and x0 >= 0 and y0 + ny <= geom.ny and x0 + nx <= geom.nx
+
+    def subarray_params(self):
+        """params entries of the FITS subarray cards; {} unless the frame is an integer window.
+
+        Purpose: records where the frame lies on the sensor (JWST convention, 1-based, x
+        first) whenever that is a readout window a detector could deliver.
+        """
+        if self.subarray is None or not self._lies_on_sensor():
+            return {}
+        y0, x0, ny, nx = self.subarray
+        if y0 != int(y0) or x0 != int(x0):
+            return {}
+        return {"subarray_start_x": int(x0) + 1, "subarray_start_y": int(y0) + 1,
+                "subarray_size_x": int(nx), "subarray_size_y": int(ny)}
+
 
 def detector_frame(sensorfilter, centre, offset_arcsec=(0.0, 0.0), pa=0.0, shape=None):
     """Deprecated alias of DetectorFrame.from_sensor; warns, then returns the same frame."""

@@ -12,8 +12,8 @@ from . import __version__ as wcc_sim_version
 
 # params-dict key -> (FITS card, comment)
 _CARDS = {
-    "ra": ("RA_PNT", "[deg] pointing RA (ICRS), array center"),
-    "dec": ("DEC_PNT", "[deg] pointing Dec (ICRS), array center"),
+    "ra": ("RA_PNT", "[deg] pointing RA (ICRS), sensor center"),
+    "dec": ("DEC_PNT", "[deg] pointing Dec (ICRS), sensor center"),
     "pa": ("PA", "[deg] position angle, E of N"),
     "sensorfilter": ("SENSORF", "wcc_etc sensorfilter (kind:band)"),
     "focus": ("FOCUS", "[waves] defocus (0=in-focus)"),
@@ -28,6 +28,10 @@ _CARDS = {
     "n_sources": ("NSRC", "number of injected sources"),
     "plate_scale_mas": ("PLTSCL", "[mas/pix] plate scale"),
     "n_pixels": ("NPIX", "pixels in the array"),
+    "subarray_start_x": ("SUBSTRT1", "first sensor column of the frame (1-based)"),
+    "subarray_start_y": ("SUBSTRT2", "first sensor row of the frame (1-based)"),
+    "subarray_size_x": ("SUBSIZE1", "[px] frame columns read out"),
+    "subarray_size_y": ("SUBSIZE2", "[px] frame rows read out"),
     "stamp_npix": ("STAMPPIX", "[pix] PSF stamp size (odd)"),
     "oversample": ("PSFOVER", "PSF stamp oversampling factor"),
     "add_noise": ("ADDNOISE", "noise realization applied"),

@@ -286,7 +286,8 @@ class WCCObservation:
                 "centre_ra": float(centre[0]), "centre_dec": float(centre[1]),
                 "offset_ra_arcsec": float(f.offset_arcsec[0]),
                 "offset_dec_arcsec": float(f.offset_arcsec[1]),
-                "subgrid_k": ",".join(str(k) for k in sorted(self._psf_cache))}
+                "subgrid_k": ",".join(str(k) for k in sorted(self._psf_cache)),
+                **f.subarray_params()}
 
     def components_table(self):
         """One row per component (COMP extension): source, rates, k, placement, fluxes.

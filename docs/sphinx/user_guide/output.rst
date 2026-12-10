@@ -81,7 +81,7 @@ left out.
    * - Group
      - Cards
    * - Pointing
-     - ``RA_PNT``, ``DEC_PNT`` [deg, ICRS, array center], ``PA`` [deg E of N].
+     - ``RA_PNT``, ``DEC_PNT`` [deg, ICRS, sensor center], ``PA`` [deg E of N].
    * - Inputs
      - ``SENSORF``, ``FOCUS`` [waves], ``EXPTIME`` [s], ``NREADS``,
        ``JITTER`` [mas], ``MAGLIM`` (absent when ``catalog=`` was given),
@@ -89,7 +89,11 @@ left out.
        [arcsec], ``ADDNOISE``.
    * - Geometry
      - ``NSRC``, ``NPIX``, ``PLTSCL`` [mas/pix], ``PIXSZUM`` [micron],
-       ``STAMPPIX``, ``PSFOVER``.
+       ``STAMPPIX``, ``PSFOVER``; ``SUBSTRT1``, ``SUBSTRT2`` (first sensor
+       column and row of the frame, 1-based) and ``SUBSIZE1``, ``SUBSIZE2``
+       [pix] when the frame is a whole-pixel window on the sensor (JWST
+       convention; absent for a frame off the pixel grid or larger than the
+       sensor).
    * - Detector
      - ``GAIN`` [e-/ADU], ``BIAS`` [ADU], ``GAINMODE``, ``SATLEVEL``
        [e-, the per-frame ceiling min(well, ADC x gain)], ``WELLDEP``
@@ -117,7 +121,8 @@ The WCS
 :func:`~wcc_sim.wcsutil.build_wcs` constructs a gnomonic (``RA---TAN`` /
 ``DEC--TAN``) WCS centered on the pointing, with no distortion terms:
 
-- ``CRPIX`` is the array center (FITS 1-based convention);
+- ``CRPIX`` is the sensor center in frame pixels (FITS 1-based convention),
+  the array center for a frame centred on the sensor;
 - the CD matrix encodes the plate scale and the position angle ``pa``
   (degrees E of N), with the conventional east-left parity
   (RA increases to the left at ``pa=0``);
