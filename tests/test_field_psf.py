@@ -7,7 +7,7 @@ a plain PSF is the single member (0, psf, 1.0, 1.0) and must render bit-identica
 import numpy as np
 import pytest
 from wcc_etc import AiryPSF, DefocusPSF
-from wcc_etc.psfsim import CustomPSF
+from wcc_etc.psfsim import CustomPSF, PSFSource
 
 from wcc_sim.detectors import DetectorFrame, get_geometry
 from wcc_sim.psf import has_wavelength_model
@@ -15,6 +15,84 @@ from wcc_sim.wcsutil import build_wcs
 
 SF = "zwo:r"
 RA0, DEC0 = 150.0, 2.0
+
+
+# --- stand-in for a position-dependent PSF -------------------------------------------------
+
+class GaussPSF(PSFSource):
+    """A Gaussian of sigma_um [micron] on the focal plane, centred like the Airy PSF."""
+
+    def __init__(self, sigma_um):
+        self.sigma_um = float(sigma_um)
+
+    def render(self, ctx):
+        n = ctx.npix
+        c = (n - 1) // 2
+        s = self.sigma_um / ctx.pixel_size_um
+        yy, xx = np.mgrid[:n, :n]
+        p = np.exp(-((yy - c) ** 2 + (xx - c) ** 2) / (2.0 * s * s))
+        return p / p.sum()
+
+    def cache_key(self):
+        return ("GaussPSF", self.sigma_um)
+
+
+class MixedPSF(PSFSource):
+    """sum_j w_j P_j as one PSF (the stand-in's value at one position)."""
+
+    def __init__(self, parts):
+        self.parts = [(float(w), p) for w, p in parts]
+
+    def render(self, ctx):
+        return sum(w * p.render(ctx) for w, p in self.parts)
+
+    def cache_key(self):
+        return ("MixedPSF",) + tuple((w, p.cache_key()) for w, p in self.parts)
+
+
+class StandIn(PSFSource):
+    """Two members, a narrow and a broad Gaussian; the weight of the broad one rises linearly
+    with the sensor column, w1 = x / (nx - 1), w0 = 1 - w1 (rows do not matter). Records the
+    sensor positions it is asked at."""
+
+    position_dependent = True
+    scheme = "bilinear"
+    n_members = 2
+
+    def __init__(self, sensorfilter=SF, sigmas_um=(4.0, 12.0)):
+        g = get_geometry(sensorfilter)
+        self.ny, self.nx = g.ny, g.nx
+        self._members = [GaussPSF(s) for s in sigmas_um]
+        self.seen = []
+
+    def member(self, j):
+        return self._members[j]
+
+    def _w1(self, x):
+        return np.clip(np.asarray(x, dtype=float) / (self.nx - 1), 0.0, 1.0)
+
+    def weighted_members(self, *, ys, xs):
+        ys, xs = np.asarray(ys, dtype=float), np.asarray(xs, dtype=float)
+        self.seen.append((ys, xs))
+        w1 = self._w1(xs)
+        out = []
+        for j, wx in ((0, 1.0 - w1), (1, w1)):
+            if np.any(wx > 0):
+                out.append((j, self._members[j], np.ones_like(ys), wx))
+        return out
+
+    def at(self, *, y, x):
+        w1 = float(self._w1(x))
+        return MixedPSF([(1.0 - w1, self._members[0]), (w1, self._members[1])])
+
+    def render(self, ctx):
+        return self.at(y=(self.ny - 1) / 2.0, x=(self.nx - 1) / 2.0).render(ctx)
+
+    def cache_key(self):
+        return ("StandIn",) + tuple(m.cache_key() for m in self._members)
+
+    def cards(self):
+        return {"PSFTEST": ("stand-in", "test position-dependent PSF")}
 
 
 # --- has_wavelength_model accepts follows_wavelength ------------------------------
@@ -131,3 +209,42 @@ def test_pointing_cards_name_the_sensor_center():
     from wcc_sim.fitswriter import _CARDS
     assert _CARDS["ra"][1].endswith("sensor center")
     assert _CARDS["dec"][1].endswith("sensor center")
+
+
+
+# --- DetectorFrame.psf_members ----------------------------------------------------------
+
+def test_psf_members_of_a_plain_psf_is_one_member_with_weight_one():
+    f = DetectorFrame.from_sensor(SF, (RA0, DEC0), shape=(101, 101))
+    psf = AiryPSF()
+    members = f.psf_members(psf, np.arange(5.0), np.arange(5.0))
+    assert members == [(0, psf, 1.0, 1.0)]
+    assert type(members[0][2]) is float and type(members[0][3]) is float
+
+
+def test_psf_members_asks_at_sensor_positions():
+    g = get_geometry(SF)
+    s = StandIn()
+    f = DetectorFrame.from_sensor(SF, (RA0, DEC0), shape=(401, 401))
+    ys, xs = np.array([0.0, 10.0, 400.0]), np.array([5.0, 7.0, 300.0])   # ys != xs
+    members = f.psf_members(s, ys, xs)
+    sy, sx = s.seen[-1]
+    np.testing.assert_array_equal(sy, ys + (g.ny - 401) / 2.0)
+    np.testing.assert_array_equal(sx, xs + (g.nx - 401) / 2.0)
+    assert [j for j, *_ in members] == [0, 1]
+    win = DetectorFrame._from_subarray(g, SF, (RA0, DEC0), (0.0, 0.0), 0.0,
+                                       (200, 3000, 101, 101))
+    win.psf_members(s, ys, xs)
+    np.testing.assert_array_equal(s.seen[-1][0], ys + 200)
+    np.testing.assert_array_equal(s.seen[-1][1], xs + 3000)
+
+
+def test_psf_members_refuses_frames_off_the_sensor():
+    g = get_geometry(SF)
+    big = DetectorFrame.from_sensor(SF, (RA0, DEC0), shape=(g.ny + 2, g.nx))
+    with pytest.raises(ValueError, match="beyond the sensor"):
+        big.psf_members(StandIn(), [0.0], [0.0])
+    bare = big._replace(subarray=None)
+    with pytest.raises(ValueError, match="no subarray"):
+        bare.sensor_offset()
+    assert big.psf_members(AiryPSF(), [0.0], [0.0])[0][2:] == (1.0, 1.0)   # plain: allowed

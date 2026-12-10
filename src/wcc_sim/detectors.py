@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import NamedTuple
 
+import numpy as np
 from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.wcs import WCS
@@ -182,6 +183,45 @@ class DetectorFrame(NamedTuple):
             return {}
         return {"subarray_start_x": int(x0) + 1, "subarray_start_y": int(y0) + 1,
                 "subarray_size_x": int(nx), "subarray_size_y": int(ny)}
+
+    def sensor_offset(self):
+        """(dy, dx) [px]: position of frame pixel (0, 0) on the full sensor.
+
+        Purpose: a field-dependent PSF is described on the whole sensor, while wcc-sim
+        renders into a frame that may be a smaller subarray; this offset converts frame
+        positions into the sensor positions the PSF needs. It is the origin of the frame's
+        subarray (set by from_sensor), so it holds for centred frames and readout windows
+        alike. ValueError if the frame has no subarray or reaches beyond the sensor (the
+        PSF there would only be extrapolated).
+        """
+        if self.subarray is None:
+            raise ValueError("frame has no subarray; build it with DetectorFrame.from_sensor")
+        y0, x0, ny, nx = self.subarray
+        if not self._lies_on_sensor():
+            raise ValueError(f"frame {ny} x {nx} px at sensor ({y0}, {x0}) reaches beyond "
+                             f"the sensor of {self.sensorfilter}")
+        return float(y0), float(x0)
+
+    def psf_members(self, psf, ys, xs):
+        """The PSF members and their weights for sources at frame positions ys, xs [px].
+
+        Purpose: lets the renderers treat a PSF that changes across the sensor as a few fixed
+        PSFs (members), each rendered once and applied to the sources with its own weight per
+        position, so plain and field-dependent PSFs share one code path.
+
+        Returns [(j, psf_j, wy, wx)]: member index, member PSF, weights per row position (wy)
+        and per column position (wx). A PSF with a method weighted_members(*, ys, xs)
+        (position-dependent, e.g. SensorPSF) is asked at the sensor positions of the sources
+        (self.sensor_offset) and its answer is returned unchanged; any other PSF gives the
+        single member [(0, psf, 1.0, 1.0)], which leaves the rendering unchanged. ys, xs: 1-D;
+        the row and column centres of an image's sub-pixels, or the paired positions of stars.
+        """
+        members_of = getattr(psf, "weighted_members", None)
+        if members_of is None:
+            return [(0, psf, 1.0, 1.0)]
+        dy, dx = self.sensor_offset()
+        return members_of(ys=np.asarray(ys, dtype=float) + dy,
+                          xs=np.asarray(xs, dtype=float) + dx)
 
 
 def detector_frame(sensorfilter, centre, offset_arcsec=(0.0, 0.0), pa=0.0, shape=None):
