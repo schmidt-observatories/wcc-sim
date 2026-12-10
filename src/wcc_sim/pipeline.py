@@ -11,7 +11,7 @@ from astropy.wcs import WCS
 
 from .catalog import query_gaia
 from .chromatic import effective_psf_for_spt, effective_wavelength_nm_for_spt
-from .detectors import (detector_frame, get_geometry, make_base_simulation,
+from .detectors import (DetectorFrame, get_geometry, make_base_simulation,
                         saturation_level_e)
 from .extended import render_extended
 from .fitswriter import build_hdulist
@@ -304,7 +304,7 @@ def simulate_field(
     `params["saturation_e"]` (header SATLEVEL) and the mode as GAINMODE.
 
     `offset_arcsec=(dRA, dDec)` moves the pointing away from (ra, dec) on the
-    sky before `pa` rotates the detector (detectors.detector_frame, the same
+    sky before `pa` rotates the detector (DetectorFrame.from_sensor, the same
     convention as simulate_image), e.g. for dithers. The Gaia query and
     params["ra"/"dec"] then use the offset pointing; (ra, dec) and the offset
     are recorded as CEN_RA/CEN_DEC and OFFSRA/OFFSDEC. The default (0, 0) gives
@@ -322,8 +322,8 @@ def simulate_field(
     geom = get_geometry(sensorfilter, sim=sim)
     psf = resolve_psf(sim, focus, psf, sensorfilter=sensorfilter)
     focus = psf_focus(psf)
-    frame = detector_frame(sensorfilter, (ra, dec), offset_arcsec=offset, pa=pa,
-                           shape=shape)
+    frame = DetectorFrame.from_sensor(sensorfilter, (ra, dec), offset_arcsec=offset, pa=pa,
+                                      shape=shape)
     centre = (float(ra), float(dec))
     ra, dec = frame.pointing                 # the detector centre from here on
     wcs, shape = frame.wcs, frame.shape

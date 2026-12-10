@@ -1,5 +1,6 @@
 """Detector geometry for the WCC focal plane (array dims live here, not in wcc_etc)."""
 
+import warnings
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import NamedTuple
@@ -105,26 +106,34 @@ class DetectorFrame(NamedTuple):
     centre: tuple = None     # (ra, dec) [deg] the offset was applied to
     offset_arcsec: tuple = (0.0, 0.0)   # (dRA, dDec) [arcsec] from centre to pointing
 
+    @classmethod
+    def from_sensor(cls, sensorfilter, centre, offset_arcsec=(0.0, 0.0), pa=0.0, shape=None):
+        """Detector `sensorfilter` pointed at `centre` (ra, dec) [deg], offset, then rotated.
+
+        The offset (dRA, dDec) [arcsec] is applied first, on the sky
+        (SkyCoord.spherical_offsets_by), giving the pointing; `pa` then rotates the
+        detector about the pointing (build_wcs convention). `shape` defaults to the
+        full detector; a smaller (ny, nx) gives a subarray centred on the pointing.
+        """
+        geom = _cached_geometry(sensorfilter)
+        shape = (geom.ny, geom.nx) if shape is None else tuple(shape)
+        if offset_arcsec[0] == 0 and offset_arcsec[1] == 0:
+            # exactly the centre: no SkyCoord round trip, so the WCS is bit-identical
+            # to build_wcs(centre, ...) as simulate_field always built it
+            pointing = (float(centre[0]), float(centre[1]))
+        else:
+            moved = SkyCoord(centre[0] * u.deg, centre[1] * u.deg).spherical_offsets_by(
+                offset_arcsec[0] * u.arcsec, offset_arcsec[1] * u.arcsec)
+            pointing = (float(moved.ra.deg), float(moved.dec.deg))
+        wcs = build_wcs(pointing[0], pointing[1], geom.plate_scale_mas, pa, shape)
+        return cls(wcs, shape, geom.plate_scale_mas, sensorfilter, pointing, pa,
+                   (float(centre[0]), float(centre[1])),
+                   (float(offset_arcsec[0]), float(offset_arcsec[1])))
+
 
 def detector_frame(sensorfilter, centre, offset_arcsec=(0.0, 0.0), pa=0.0, shape=None):
-    """Detector `sensorfilter` pointed at `centre` (ra, dec) [deg], offset, then rotated.
-
-    The offset (dRA, dDec) [arcsec] is applied first, on the sky
-    (SkyCoord.spherical_offsets_by), giving the pointing; `pa` then rotates the
-    detector about the pointing (build_wcs convention). `shape` defaults to the
-    full detector; a smaller (ny, nx) gives a subarray centred on the pointing.
-    """
-    geom = _cached_geometry(sensorfilter)
-    shape = (geom.ny, geom.nx) if shape is None else tuple(shape)
-    if offset_arcsec[0] == 0 and offset_arcsec[1] == 0:
-        # exactly the centre: no SkyCoord round trip, so the WCS is bit-identical
-        # to build_wcs(centre, ...) as simulate_field always built it
-        pointing = (float(centre[0]), float(centre[1]))
-    else:
-        moved = SkyCoord(centre[0] * u.deg, centre[1] * u.deg).spherical_offsets_by(
-            offset_arcsec[0] * u.arcsec, offset_arcsec[1] * u.arcsec)
-        pointing = (float(moved.ra.deg), float(moved.dec.deg))
-    wcs = build_wcs(pointing[0], pointing[1], geom.plate_scale_mas, pa, shape)
-    return DetectorFrame(wcs, shape, geom.plate_scale_mas, sensorfilter, pointing, pa,
-                         (float(centre[0]), float(centre[1])),
-                         (float(offset_arcsec[0]), float(offset_arcsec[1])))
+    """Deprecated alias of DetectorFrame.from_sensor; warns, then returns the same frame."""
+    warnings.warn("detector_frame is deprecated; use DetectorFrame.from_sensor",
+                  DeprecationWarning, stacklevel=2)
+    return DetectorFrame.from_sensor(sensorfilter, centre, offset_arcsec=offset_arcsec,
+                                     pa=pa, shape=shape)

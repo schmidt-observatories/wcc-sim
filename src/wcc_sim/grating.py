@@ -36,7 +36,7 @@ from wcc_etc.io import KIND_NAMES, SENSORFILTER_FOCUS
 from wcc_etc.scene import get_scene
 
 from .catalog import query_gaia
-from .detectors import detector_frame, get_geometry, saturation_level_e
+from .detectors import DetectorFrame, get_geometry, saturation_level_e
 from .pipeline import SimulatedField, _placed_catalog, _validate_inputs
 from .render import add_noise_and_digitize
 from .starflux import (REF_MAG, color_fallback, column_floats, gaia_g_bandpass,
@@ -198,8 +198,8 @@ def simulate_grating_field(
     sim = Simulation.from_sensor_and_scene(sensorfilter, get_scene("G2V", mag=15.0),
                                            gain_mode=gain_mode)
     geom = get_geometry(geom_key, sim=sim)
-    frame = detector_frame(geom_key, (ra, dec), offset_arcsec=offset_arcsec, pa=pa,
-                           shape=shape)
+    frame = DetectorFrame.from_sensor(geom_key, (ra, dec), offset_arcsec=offset_arcsec,
+                                      pa=pa, shape=shape)
     centre = (float(ra), float(dec))
     ra, dec = frame.pointing
     wcs, shape = frame.wcs, frame.shape

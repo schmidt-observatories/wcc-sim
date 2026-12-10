@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from astropy.wcs import WCS
 
-from wcc_sim.detectors import detector_frame
+from wcc_sim.detectors import DetectorFrame
 from wcc_sim.extended import ExtendedComponent
 from wcc_sim.fitsimage import ImageInput
 from wcc_sim.imagesource import SkyImageComponent
@@ -30,7 +30,7 @@ def sky_image(scale_mas=2.0, n=40, ra=RA0, dec=DEC0, band=None):
 
 
 def frame(**kw):
-    return detector_frame(SF, (RA0, DEC0), shape=(65, 65), **kw)
+    return DetectorFrame.from_sensor(SF, (RA0, DEC0), shape=(65, 65), **kw)
 
 
 def test_extended_component_is_abstract():
@@ -88,7 +88,7 @@ def test_band_warning_only_for_other_filter():
     det = frame()
     with pytest.warns(UserWarning, match="flat-spectrum transfer"):
         comp.rate_map(det.wcs, det.shape, det.plate_scale_mas, SF)
-    det2 = detector_frame("zwo:halpha2", (RA0, DEC0), shape=(65, 65))
+    det2 = DetectorFrame.from_sensor("zwo:halpha2", (RA0, DEC0), shape=(65, 65))
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
         comp.rate_map(det2.wcs, det2.shape, det2.plate_scale_mas, "zwo:halpha2")

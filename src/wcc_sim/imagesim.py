@@ -1,12 +1,12 @@
 """simulate_image: one call from a sky image (FITS) to a simulated WCC exposure.
 
-A thin wrapper: SkyImageComponent.from_fits -> detector_frame -> WCCObservation
+A thin wrapper: SkyImageComponent.from_fits -> DetectorFrame.from_sensor -> WCCObservation
 -> expose. Fluxes are taken from the input image (its BUNIT); scale them
 beforehand (e.g. normalise the model in the detector band). For
 several images, or several exposures of one set-up, use WCCObservation directly.
 """
 
-from .detectors import detector_frame
+from .detectors import DetectorFrame
 from .imagesource import SkyImageComponent
 from .observation import DEFAULT_MAX_MEMORY_GB, WCCObservation
 
@@ -115,8 +115,8 @@ def simulate_image(image, *, ra=None, dec=None, offset_arcsec=(0.0, 0.0), pa=0.0
         raise ValueError("give both ra and dec, or neither (image centre)")
     comp = SkyImageComponent.from_fits(image, ext=ext, flux_unit=flux_unit)
     centre = comp.centre_radec if ra is None else (float(ra), float(dec))
-    frame = detector_frame(sensorfilter, centre, offset_arcsec=offset_arcsec, pa=pa,
-                           shape=shape)
+    frame = DetectorFrame.from_sensor(sensorfilter, centre, offset_arcsec=offset_arcsec,
+                                      pa=pa, shape=shape)
     obs = WCCObservation(comp, frame, focus=focus, jitter_sigma_mas=jitter_sigma_mas,
                          wavelength_nm=wavelength_nm, stamp_npix=stamp_npix, wings=wings,
                          scatter=scatter, scatter_fraction=scatter_fraction,

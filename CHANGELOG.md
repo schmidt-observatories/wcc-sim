@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- New classmethod `wcc_sim.DetectorFrame.from_sensor(sensorfilter, centre,
+  offset_arcsec, pa, shape)` builds a detector frame (same arguments and result as
+  `detector_frame`); `DetectorFrame` is now exported from `wcc_sim`.
+  `wcc_sim.detector_frame` is deprecated: it still returns the same frame but emits a
+  `DeprecationWarning`; use `DetectorFrame.from_sensor`. `simulate_field`,
+  `simulate_image` and `simulate_grating_field` use the classmethod.
 - `wcc_sim.simulate_grating_field` (module `wcc_sim.grating`): full-frame slitless
   grating images of a Gaia field on the IMX455 or the HWK4123, built on
   `wcc_etc.grating` (under development there; the design is provisional). The blue
