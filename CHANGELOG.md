@@ -34,6 +34,8 @@
   with weight 1.
 - `render_scene(..., floor_e=...)` accepts one wing floor per star.
 - `WCCObservation.psf(k, j=0)`: rendered PSF per sub-grid factor and PSF member.
+- `WCCObservation` and `simulate_field` render position-dependent PSFs (an object with
+  `weighted_members`) member by member; plain PSFs render exactly as before.
 - `wcc_sim.simulate_grating_field` (module `wcc_sim.grating`): full-frame slitless
   grating images of a Gaia field on the IMX455 or the HWK4123, built on
   `wcc_etc.grating` (under development there; the design is provisional). The blue

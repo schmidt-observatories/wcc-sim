@@ -375,3 +375,35 @@ def test_point_source_renders_with_the_mixture_at_its_position(x):
     assert np.abs(mixed - wrong).max() > 0.05 * expect.max()
     lo, hi = sorted((p0.sum(), p1.sum()))
     assert lo * (1 - 1e-6) <= mixed.sum() <= hi * (1 + 1e-6)
+
+
+# --- simulate_field renders stars through DetectorFrame.psf_members ----------------------
+
+def test_star_with_two_members_is_the_weighted_sum_of_the_members(canned_catalog):
+    """One bright star with wings: member j carries w_j * flux and its wing floor
+    w_j * floor_e, so the frame is exactly sum_j w_j * (frame rendered with member j alone),
+    wing tails included (a common floor would cut the weaker member's wing short)."""
+    from wcc_sim import simulate_field
+
+    g = get_geometry(SF)
+    cx = (g.nx - 1) / 2.0
+    s = StandIn(sigmas_um=(3.0, 15.0), ramp=(cx - 30.0, cx + 70.0))   # w1 = 0.3 at the centre
+
+    def clean(psf):
+        return simulate_field(RA0, DEC0, sensorfilter=SF, catalog=canned_catalog[:1],
+                              shape=(128, 128), stamp_npix=33, seed=1, add_noise=False,
+                              wings=True, scatter=False, psf=psf).image_clean.astype(float)
+
+    mixed, c0, c1 = clean(s), clean(s.member(0)), clean(s.member(1))
+    expect = 0.7 * c0 + 0.3 * c1
+    np.testing.assert_allclose(mixed, expect, rtol=1e-5)
+
+
+def test_no_stars_with_a_position_dependent_psf_gives_an_empty_source_image(canned_catalog):
+    from wcc_sim import simulate_field
+
+    res = simulate_field(RA0, DEC0, sensorfilter=SF, catalog=canned_catalog[:0],
+                         shape=(64, 64), stamp_npix=33, seed=1, add_noise=False,
+                         psf=StandIn())
+    assert res.image_clean.shape == (64, 64)
+    assert np.ptp(res.image_clean) == 0.0

@@ -17,6 +17,7 @@ from .extended import render_extended
 from .fitswriter import build_hdulist
 from .psf import (
     default_stamp, has_wavelength_model, psf_focus, psf_key, render_psf, resolve_psf,
+    unit_weights,
 )
 from .render import (
     add_noise_and_digitize,
@@ -399,25 +400,48 @@ def simulate_field(
         core = fit_wing_model(bin_oversampled(psf, oversample))
         return core if halo is None else CombinedWing(core=core, halo=halo)
 
+    # one term (0, psf, 1.0, 1.0) for a plain PSF; members j of a position-dependent PSF
+    members = frame.psf_members(psf, ys, xs)
+
+    def _stars(sel, psf_j_os, wing_j, wy, wx):
+        """render_scene for the stars `sel`; fluxes and wing floor scaled by the member's
+        weight, so that each member's wing ends where the star's whole wing reaches the floor."""
+        flux = rates[sel] * exptime
+        floor = wing_floor_e
+        if not unit_weights(wy, wx):
+            w = (np.asarray(wy, dtype=float) * np.asarray(wx, dtype=float))[sel]
+            flux = flux * w
+            floor = None if floor is None else floor * w
+        return render_scene(shape, xs[sel], ys[sel], flux, psf_j_os, oversample,
+                            wing=wing_j, floor_e=floor)
+
     if per_spt:
         image_sources = np.zeros(shape, dtype=np.float32)
         for spt in np.unique(spts):
             sel = spts == spt
-            psf_spt = effective_psf_for_spt(
-                sim, sensorfilter, spt, 0.0, psf, oversample,
-                stamp_npix=n_stamp, jitter_sigma_mas=jitter_sigma_mas,
-                n_nodes=n_nodes,
-            )
             star_wavelength_nm[sel] = effective_wavelength_nm_for_spt(sensorfilter, str(spt))
-            image_sources += render_scene(
-                shape, xs[sel], ys[sel], rates[sel] * exptime, psf_spt,
-                oversample, wing=_wing_for(psf_spt), floor_e=wing_floor_e,
-            )
+            for _, psf_j, wy, wx in members:      # field outside, colour inside
+                psf_spt = effective_psf_for_spt(
+                    sim, sensorfilter, spt, 0.0, psf_j, oversample,
+                    stamp_npix=n_stamp, jitter_sigma_mas=jitter_sigma_mas,
+                    n_nodes=n_nodes,
+                )
+                image_sources += _stars(sel, psf_spt, _wing_for(psf_spt), wy, wx)
     else:
-        image_sources = render_scene(
-            shape, xs, ys, rates * exptime, psf_os, oversample,
-            wing=wing, floor_e=wing_floor_e,
-        )
+        image_sources = None
+        every = slice(None)
+        for _, psf_j, wy, wx in members:
+            if psf_j is psf:
+                psf_j_os, wing_j = psf_os, wing
+            else:
+                psf_j_os = render_psf(sim, psf_j, oversample=oversample, stamp_npix=n_stamp,
+                                      jitter_sigma_mas=jitter_sigma_mas,
+                                      wavelength_nm=wavelength_nm)
+                wing_j = _wing_for(psf_j_os)
+            part = _stars(every, psf_j_os, wing_j, wy, wx)
+            image_sources = part if image_sources is None else image_sources + part
+        if image_sources is None:                 # no member has weight (no stars)
+            image_sources = np.zeros(shape, dtype=np.float32)
 
     if extended_sources:
         kernels = {}
