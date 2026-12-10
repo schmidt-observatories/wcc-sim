@@ -457,3 +457,19 @@ def test_detector_response_acts_on_sources_and_sky_not_on_dark():
     np.testing.assert_allclose(out["image_clean"], expect, rtol=1e-6)
     assert Doubling.calls == 1
 
+
+def test_entry_points_read_out_through_detector(canned_catalog):
+    from wcc_sim import simulate_field
+    from wcc_sim.detectors import Detector
+    from wcc_sim.render import add_noise_and_digitize
+
+    obs = _observation(AiryPSF())
+    assert isinstance(obs.detector, Detector) and obs.detector.is_identity_response
+    assert obs.detector.sim is obs.sim
+    a = obs.expose(exptime=10.0, seed=3)
+    ref = add_noise_and_digitize(obs.rate_image() * np.float32(10.0), obs.sim, 10.0, 1,
+                                 np.random.default_rng(3))
+    assert np.array_equal(a.image_e, ref["image_e"])
+    f = simulate_field(RA0, DEC0, sensorfilter=SF, catalog=canned_catalog, shape=(64, 64),
+                       stamp_npix=33, seed=1)
+    assert f.image_e.shape == (64, 64)

@@ -11,7 +11,7 @@ from astropy.wcs import WCS
 
 from .catalog import query_gaia
 from .chromatic import effective_psf_for_spt, effective_wavelength_nm_for_spt
-from .detectors import (DetectorFrame, get_geometry, make_base_simulation,
+from .detectors import (Detector, DetectorFrame, get_geometry, make_base_simulation,
                         saturation_level_e)
 from .extended import render_extended
 from .fitswriter import build_hdulist
@@ -20,7 +20,6 @@ from .psf import (
     unit_weights,
 )
 from .render import (
-    add_noise_and_digitize,
     bin_oversampled,
     render_scene,
     star_saturated,
@@ -467,9 +466,7 @@ def simulate_field(
         # draw one and record it, so an unseeded run can still be repeated
         seed = secrets.randbits(32)
     rng = np.random.default_rng(seed)
-    out = add_noise_and_digitize(
-        image_sources, sim, exptime, n_reads, rng, add_noise=add_noise
-    )
+    out = Detector(sim).read_out(image_sources, exptime, n_reads, rng, add_noise=add_noise)
 
     catalog["x"] = np.asarray(xs, dtype=float)
     catalog["y"] = np.asarray(ys, dtype=float)

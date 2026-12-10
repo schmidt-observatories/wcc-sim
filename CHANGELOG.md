@@ -42,7 +42,8 @@
   sky=None)` computes `image_clean = respond(sources + sky * t) + dark * t`, then
   saturation, Poisson and read noise and ADU, as `add_noise_and_digitize` did.
   `render.add_noise_and_digitize` is now a wrapper of `Detector(sim).read_out` (same
-  results).
+  results). `WCCObservation` (attribute `detector`) and `simulate_field` read out through
+  `Detector`; output unchanged.
 - `wcc_sim.simulate_grating_field` (module `wcc_sim.grating`): full-frame slitless
   grating images of a Gaia field on the IMX455 or the HWK4123, built on
   `wcc_etc.grating` (under development there; the design is provisional). The blue

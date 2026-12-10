@@ -21,12 +21,12 @@ import numpy as np
 from astropy import units as u
 from astropy.table import Table
 
-from .detectors import get_geometry, make_base_simulation, saturation_level_e
+from .detectors import Detector, get_geometry, make_base_simulation, saturation_level_e
 from .extended import MemoryEstimate
 from .fluxrate import band_fluxes, flux_to_rate
 from .pipeline import SimulatedField, _core_wing
 from .psf import default_stamp, psf_focus, psf_key, render_psf, resolve_psf
-from .render import add_noise_and_digitize, bin_oversampled, render_peak_bytes, wing_blend
+from .render import bin_oversampled, render_peak_bytes, wing_blend
 from .scatter import halo_for_sensorfilter
 from .starflux import sky_and_dark_rates
 from .wings import CombinedWing, fit_wing_model
@@ -117,6 +117,7 @@ class WCCObservation:
             self.psf_source, self.sim, jitter_sigma_mas, wavelength_nm=wavelength_nm)
             if stamp_npix is None else stamp_npix)
         self._psf_cache = {}
+        self.detector = Detector(self.sim)
         self._halo = None
         self._subs = None    # per component: (rate_map Subgrid, rendered k = 1 Subgrid)
 
@@ -358,7 +359,7 @@ class WCCObservation:
     def expose(self, exptime=90.0, n_reads=1, seed=None, add_noise=True):
         """One exposure: rate_image() x exptime, sky + dark, noise, ADU -> SimulatedField.
 
-        Same detector model as simulate_field (render.add_noise_and_digitize);
+        Same detector model as simulate_field (detectors.Detector.read_out);
         the catalogue is empty (no stars), the components are in
         SimulatedField.components (written as the COMP extension). A missing seed
         is drawn and recorded so the exposure can be repeated.
@@ -372,8 +373,8 @@ class WCCObservation:
         if seed is None:
             seed = secrets.randbits(32)
         image_e = self.rate_image() * np.float32(exptime)
-        out = add_noise_and_digitize(image_e, self.sim, exptime, n_reads,
-                                     np.random.default_rng(seed), add_noise=add_noise)
+        out = self.detector.read_out(
+            image_e, exptime, n_reads, np.random.default_rng(seed), add_noise=add_noise)
 
         comps = self.components_table()
         sensor = self.sim.sensor
