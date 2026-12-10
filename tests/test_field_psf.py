@@ -9,12 +9,12 @@ import pytest
 from wcc_etc import AiryPSF, DefocusPSF
 from wcc_etc.psfsim import CustomPSF, PSFSource
 
+from tests.conftest import DEC0, RA0
 from wcc_sim.detectors import DetectorFrame, get_geometry
 from wcc_sim.psf import has_wavelength_model
 from wcc_sim.wcsutil import build_wcs
 
 SF = "zwo:r"
-RA0, DEC0 = 150.0, 2.0
 
 
 # --- stand-in for a position-dependent PSF -------------------------------------------------
@@ -284,3 +284,32 @@ def test_render_scene_floor_of_wrong_length_raises():
     psf, k, wing, xs, ys, fl = _scene_inputs()
     with pytest.raises(ValueError, match="floor_e has shape"):
         render_scene((80, 90), xs, ys, fl, psf, k, wing=wing, floor_e=np.ones(2))
+
+
+# --- WCCObservation PSF cache per (k, j) ------------------------------------------------
+
+def _observation(psf, shape=(61, 61)):
+    from tests.test_observation import component
+    from wcc_sim.observation import WCCObservation
+
+    frame = DetectorFrame.from_sensor(SF, (RA0, DEC0), shape=shape)
+    return WCCObservation(component(ra=RA0, dec=DEC0), frame, psf=psf, stamp_npix=15)
+
+
+def test_psf_cache_per_k_and_member():
+    obs = _observation(AiryPSF())
+    assert obs.psf(3) is obs.psf(3, 0)
+    assert list(obs._psf_cache) == [(3, 0)] and obs._subgrid_ks() == [3]
+    with pytest.raises(ValueError, match="only member 0"):
+        obs.psf(3, 1)
+
+
+def test_psf_of_member_j_renders_that_member():
+    from wcc_sim.psf import render_psf
+
+    s = StandIn()
+    obs = _observation(s)
+    psf_k, _, _ = obs.psf(3, 1)
+    expect = render_psf(obs.sim, s.member(1), oversample=3, stamp_npix=15)
+    assert np.array_equal(psf_k, expect)
+    assert obs._subgrid_ks() == [3]

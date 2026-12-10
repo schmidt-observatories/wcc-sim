@@ -137,16 +137,19 @@ class WCCObservation:
                 self.frame.sensorfilter, frac_total=self.scatter_fraction, sim=self.sim)
         return self._halo
 
-    def psf(self, k):
-        """(psf_k, wing, blend) for sub-grid factor k, built once per k.
+    def psf(self, k, j=0):
+        """(psf_k, wing, blend) for sub-grid factor k and PSF member j, built once per (k, j).
 
-        psf_k is self.psf_source oversampled by k (psf.render_psf); with wings, the
-        wing is fitted to the binned stamp and combined with the scattered-light
-        halo, exactly as in simulate_field.
+        j: member index, as in DetectorFrame.psf_members; the member's PSF is self._member(j).
+        psf(k) (j = 0) of a plain PSF is self.psf_source, as before. psf_k is the member
+        oversampled by k (psf.render_psf); with wings, the wing is fitted to the binned stamp
+        and combined with the scattered-light halo, exactly as in simulate_field. The halo is
+        shared by all members.
         """
-        if k not in self._psf_cache:
+        key = (k, j)
+        if key not in self._psf_cache:
             psf_k = render_psf(
-                self.sim, self.psf_source, oversample=k, stamp_npix=self.stamp_npix,
+                self.sim, self._member(j), oversample=k, stamp_npix=self.stamp_npix,
                 jitter_sigma_mas=self.jitter_sigma_mas, wavelength_nm=self.wavelength_nm)
             wing = blend = None
             if self.wings:
@@ -154,8 +157,22 @@ class WCCObservation:
                 if self.scatter:
                     wing = CombinedWing(core=wing, halo=self._get_halo())
                 blend = wing_blend(self.stamp_npix, wing)
-            self._psf_cache[k] = (psf_k, wing, blend)
-        return self._psf_cache[k]
+            self._psf_cache[key] = (psf_k, wing, blend)
+        return self._psf_cache[key]
+
+    def _member(self, j):
+        """The PSF of member index j: self.psf_source for a plain PSF (j = 0 only); member j of
+        a position-dependent PSF (psf_source.member(j), the object its weighted_members and
+        hence DetectorFrame.psf_members return)."""
+        if not getattr(self.psf_source, "position_dependent", False):
+            if j != 0:
+                raise ValueError(f"a plain PSF has only member 0, got j = {j!r}")
+            return self.psf_source
+        return self.psf_source.member(j)
+
+    def _subgrid_ks(self):
+        """Sub-grid factors rendered so far, sorted."""
+        return sorted({key[0] for key in self._psf_cache})
 
     # -- rendering ---------------------------------------------------------------- #
 
@@ -286,7 +303,7 @@ class WCCObservation:
                 "centre_ra": float(centre[0]), "centre_dec": float(centre[1]),
                 "offset_ra_arcsec": float(f.offset_arcsec[0]),
                 "offset_dec_arcsec": float(f.offset_arcsec[1]),
-                "subgrid_k": ",".join(str(k) for k in sorted(self._psf_cache)),
+                "subgrid_k": ",".join(str(k) for k in self._subgrid_ks()),
                 **f.subarray_params()}
 
     def components_table(self):
@@ -352,8 +369,9 @@ class WCCObservation:
         sensor = self.sim.sensor
         sky, dark = sky_and_dark_rates(self.sim)
         halo = self._get_halo()
-        k_first = sorted(self._psf_cache)[0] if self._psf_cache else None
-        psf_k, wing, _ = self._psf_cache[k_first] if k_first else (None, None, None)
+        ks = self._subgrid_ks()
+        k_first = ks[0] if ks else None
+        psf_k, wing, _ = self.psf(k_first) if k_first else (None, None, None)
         total = float(np.sum(comps["total_e_s"])) if len(comps) else 0.0
         fl = band_fluxes(total, self.frame.sensorfilter)
         params = self.params | {
