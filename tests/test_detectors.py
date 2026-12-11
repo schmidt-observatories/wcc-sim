@@ -71,12 +71,12 @@ def test_require_wcc_etc_rejects_old_version(monkeypatch):
         wcc_sim.require_wcc_etc()
 
 
-# -- detector_frame ----------------------------------------------------------- #
+# -- DetectorFrame.from_sensor ------------------------------------------------ #
 
 def test_detector_frame_zero_offset_and_full_shape():
-    from wcc_sim.detectors import detector_frame, get_geometry
+    from wcc_sim.detectors import DetectorFrame, get_geometry
 
-    det = detector_frame("zwo:r", (150.1, 2.2))
+    det = DetectorFrame.from_sensor("zwo:r", (150.1, 2.2))
     geom = get_geometry("zwo:r")
     assert det.shape == (geom.ny, geom.nx)
     assert det.pointing == pytest.approx((150.1, 2.2))
@@ -84,9 +84,9 @@ def test_detector_frame_zero_offset_and_full_shape():
 
 
 def test_detector_frame_offset_east_moves_target_west():
-    from wcc_sim.detectors import detector_frame
+    from wcc_sim.detectors import DetectorFrame
 
-    det = detector_frame("zwo:r", (150.1, 2.2), offset_arcsec=(1.0, 0.0), shape=(201, 201))
+    det = DetectorFrame.from_sensor("zwo:r", (150.1, 2.2), offset_arcsec=(1.0, 0.0), shape=(201, 201))
     x, y = det.wcs.world_to_pixel_values(150.1, 2.2)
     # detector centred 1" East of the target -> target 1" West = +x (East is left)
     assert x - 100 == pytest.approx(1000.0 / det.plate_scale_mas, rel=1e-4)
@@ -97,28 +97,40 @@ def test_detector_frame_pa_and_cache():
     from wcc_sim import detectors
     from wcc_sim.wcsutil import build_wcs
 
-    det = detectors.detector_frame("zwo:r", (150.1, 2.2), pa=90.0, shape=(11, 11))
+    det = detectors.DetectorFrame.from_sensor("zwo:r", (150.1, 2.2), pa=90.0, shape=(11, 11))
     ref = build_wcs(150.1, 2.2, det.plate_scale_mas, 90.0, (11, 11))
     assert det.wcs.wcs.cd.ravel().tolist() == pytest.approx(ref.wcs.cd.ravel().tolist())
     before = detectors._cached_geometry.cache_info().hits
-    detectors.detector_frame("zwo:r", (150.1, 2.2), shape=(11, 11))
+    detectors.DetectorFrame.from_sensor("zwo:r", (150.1, 2.2), shape=(11, 11))
     assert detectors._cached_geometry.cache_info().hits == before + 1
 
 
 def test_detector_frame_records_centre_and_offset():
-    from wcc_sim.detectors import detector_frame
+    from wcc_sim.detectors import DetectorFrame
 
-    f = detector_frame("zwo:r", (10.0, 20.0), offset_arcsec=(1.0, 2.0), shape=(5, 5))
+    f = DetectorFrame.from_sensor("zwo:r", (10.0, 20.0), offset_arcsec=(1.0, 2.0), shape=(5, 5))
     assert f.centre == (10.0, 20.0) and f.offset_arcsec == (1.0, 2.0)
     assert f.pointing[1] == pytest.approx(20.0 + 2.0 / 3600, abs=1e-6)
 
 
 def test_detector_frame_zero_offset_is_exactly_build_wcs():
-    from wcc_sim.detectors import detector_frame, get_geometry
+    from wcc_sim.detectors import DetectorFrame, get_geometry
     from wcc_sim.wcsutil import build_wcs
 
     ra, dec = 212.04231062531, -41.3979370253
-    f = detector_frame("zwo:r", (ra, dec), pa=33.0, shape=(64, 48))
+    f = DetectorFrame.from_sensor("zwo:r", (ra, dec), pa=33.0, shape=(64, 48))
     ref = build_wcs(ra, dec, get_geometry("zwo:r").plate_scale_mas, 33.0, (64, 48))
     assert f.pointing == (ra, dec)
     assert f.wcs.to_header() == ref.to_header()
+
+
+def test_detector_frame_is_deprecated_alias_of_from_sensor():
+    from wcc_sim.detectors import DetectorFrame, detector_frame
+
+    kw = dict(offset_arcsec=(1.0, -2.0), pa=33.0, shape=(64, 48))
+    f = DetectorFrame.from_sensor("zwo:r", (10.0, 20.0), **kw)
+    with pytest.warns(DeprecationWarning, match="DetectorFrame.from_sensor"):
+        g = detector_frame("zwo:r", (10.0, 20.0), **kw)
+    assert isinstance(f, DetectorFrame)
+    assert f[1:] == g[1:]
+    assert f.wcs.to_header() == g.wcs.to_header()

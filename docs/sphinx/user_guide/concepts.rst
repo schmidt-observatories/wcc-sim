@@ -47,7 +47,7 @@ own module and can also be used stand-alone (all are documented in the
    5. Add noise, digitize        sky and dark, the per-frame full-well/ADC
         │                        ceiling, Poisson and read noise, gain and
         │                        bias to ADU
-        │                                    [render.add_noise_and_digitize]
+        │                                    [detectors.Detector.read_out]
         ▼
    6. The result                 SimulatedField: image_adu / image_e /
                                  image_clean / satmask / wcs / catalog /
@@ -119,7 +119,7 @@ details and the CLI flag names are on the :doc:`../cli` page.
    * - Parameter
      - Meaning
    * - ``ra, dec``
-     - Pointing of the array center [deg, ICRS].
+     - Pointing of the sensor center [deg, ICRS].
    * - ``sensorfilter``
      - ``wcc_etc`` sensor:filter key, e.g. ``zwo:r``, ``qcmos:bb``.
    * - ``focus``

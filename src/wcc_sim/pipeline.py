@@ -11,13 +11,15 @@ from astropy.wcs import WCS
 
 from .catalog import query_gaia
 from .chromatic import effective_psf_for_spt, effective_wavelength_nm_for_spt
-from .detectors import (detector_frame, get_geometry, make_base_simulation,
+from .detectors import (Detector, DetectorFrame, get_geometry, make_base_simulation,
                         saturation_level_e)
 from .extended import render_extended
 from .fitswriter import build_hdulist
-from .psf import DEFAULT_STAMP, render_oversampled_psf
+from .psf import (
+    default_stamp, has_wavelength_model, psf_focus, psf_key, render_psf, resolve_psf,
+    unit_weights,
+)
 from .render import (
-    add_noise_and_digitize,
     bin_oversampled,
     render_scene,
     star_saturated,
@@ -223,6 +225,7 @@ def simulate_field(
     wing_floor_sigma=0.1,
     gain_mode=None,
     offset_arcsec=(0.0, 0.0),
+    psf=None,
 ):
     """Simulate one WCC detector image of the Gaia field at (ra, dec).
 
@@ -264,7 +267,8 @@ def simulate_field(
     overrides this for *every* star (PSF geometry only -- the synthetic
     photometry still uses the full bandpass, so electron rates are
     unchanged); use it to put the core at the 450 nm of the FRED stray-light
-    run. Ignored for focus != 0, which uses fixed Huygens images. The
+    run. Ignored for PSFs without a wavelength model (focus != 0: fixed
+    Huygens images; see psf.has_wavelength_model). The
     field-level PSF (wing fit, extended-source kernels, PSF report) stays at
     the pivot or override wavelength, recorded in `PSFWAVE`.
 
@@ -278,8 +282,20 @@ def simulate_field(
     FFT-convolved with the PSF before the noise model. `chromatic=True`
     replaces the central-wavelength PSF with spectrum-weighted effective
     PSFs — per spectral type for point sources and per (template, ebv)
-    for extended components; it is a documented no-op for focus != 0
-    (the defocus PSF has no wavelength model).
+    for extended components; it is a documented no-op for PSFs without a
+    wavelength model (e.g. the defocus PSF, focus != 0).
+
+    `psf` is the PSF: any wcc_etc PSFSource (AiryPSF, DefocusPSF, CustomPSF,
+    ...), mutually exclusive with `focus` (0, 1 or 2 waves of defocus; to be
+    dropped in a later release). Without either, the sensorfilter's own PSF
+    (`sim.default_psf`: Airy, or the Huygens defocus PSF of a defocused
+    sensor). The stamp size defaults to psf.default_stamp (the PSF's
+    default_stamp_px, else 129/257), and
+    `params["focus"]` (FOCUS) is derived from the PSF (psf.psf_focus);
+    `params["psf_source"]` (PSFSRC) is its class and `params["psf_key"]`
+    (PSFKEY) its identity (psf.psf_key). `params["chromatic"]` (CHROMPSF) is
+    True only if spectrum-weighted PSFs were applied (chromatic=True and a PSF
+    with a wavelength model).
 
     `gain_mode` picks the readout gain for detectors that have several. The
     qCMOS defaults to its 32x photon-number-resolving mode, whose 12-bit ADC
@@ -288,7 +304,7 @@ def simulate_field(
     `params["saturation_e"]` (header SATLEVEL) and the mode as GAINMODE.
 
     `offset_arcsec=(dRA, dDec)` moves the pointing away from (ra, dec) on the
-    sky before `pa` rotates the detector (detectors.detector_frame, the same
+    sky before `pa` rotates the detector (DetectorFrame.from_sensor, the same
     convention as simulate_image), e.g. for dithers. The Gaia query and
     params["ra"/"dec"] then use the offset pointing; (ra, dec) and the offset
     are recorded as CEN_RA/CEN_DEC and OFFSRA/OFFSDEC. The default (0, 0) gives
@@ -304,10 +320,10 @@ def simulate_field(
     offset = (float(offset_arcsec[0]), float(offset_arcsec[1]))
     sim = make_base_simulation(sensorfilter, gain_mode=gain_mode)
     geom = get_geometry(sensorfilter, sim=sim)
-    if focus is None:
-        focus = geom.default_focus
-    frame = detector_frame(sensorfilter, (ra, dec), offset_arcsec=offset, pa=pa,
-                           shape=shape)
+    psf = resolve_psf(sim, focus, psf, sensorfilter=sensorfilter)
+    focus = psf_focus(psf)
+    frame = DetectorFrame.from_sensor(sensorfilter, (ra, dec), offset_arcsec=offset, pa=pa,
+                                      shape=shape)
     centre = (float(ra), float(dec))
     ra, dec = frame.pointing                 # the detector centre from here on
     wcs, shape = frame.wcs, frame.shape
@@ -333,14 +349,15 @@ def simulate_field(
         spts = np.array([], dtype=str)
         fallback = np.array([], dtype=bool)
 
-    n_stamp = stamp_npix if stamp_npix is not None else DEFAULT_STAMP[focus]
-    psf_os = render_oversampled_psf(
+    n_stamp = (stamp_npix if stamp_npix is not None else default_stamp(
+        psf, sim, jitter_sigma_mas, wavelength_nm=wavelength_nm))
+    psf_os = render_psf(
         sim,
-        focus,
+        psf,
         oversample=oversample,
         stamp_npix=n_stamp,
         jitter_sigma_mas=jitter_sigma_mas,
-        wavelength_m=None if wavelength_nm is None else float(wavelength_nm) * 1e-9,
+        wavelength_nm=wavelength_nm,
     )
     psf_wavelength_nm = (
         float(sim.sensor.wavelength.to("nm").value)
@@ -367,11 +384,12 @@ def simulate_field(
         )
         wing_floor_e = float(wing_floor_sigma) * sigma_floor
 
-    chromatic_active = bool(chromatic) and focus == 0
+    chromatic_active = bool(chromatic) and has_wavelength_model(psf)
     # Per-template PSFs in focus: spectrum-weighted (7 nodes) when chromatic,
     # otherwise monochromatic at each template's effective wavelength. An
     # explicit wavelength_nm pins every star to one PSF instead.
-    per_spt = focus == 0 and len(catalog) > 0 and (chromatic_active or wavelength_nm is None)
+    per_spt = (has_wavelength_model(psf) and len(catalog) > 0
+               and (chromatic_active or wavelength_nm is None))
     n_nodes = 7 if chromatic_active else 1
     star_wavelength_nm = np.full(len(catalog), psf_wavelength_nm, dtype=float)
 
@@ -381,25 +399,48 @@ def simulate_field(
         core = fit_wing_model(bin_oversampled(psf, oversample))
         return core if halo is None else CombinedWing(core=core, halo=halo)
 
+    # one term (0, psf, 1.0, 1.0) for a plain PSF; members j of a position-dependent PSF
+    members = frame.psf_members(psf, ys, xs)
+
+    def _stars(sel, psf_j_os, wing_j, wy, wx):
+        """render_scene for the stars `sel`; fluxes and wing floor scaled by the member's
+        weight, so that each member's wing ends where the star's whole wing reaches the floor."""
+        flux = rates[sel] * exptime
+        floor = wing_floor_e
+        if not unit_weights(wy, wx):
+            w = (np.asarray(wy, dtype=float) * np.asarray(wx, dtype=float))[sel]
+            flux = flux * w
+            floor = None if floor is None else floor * w
+        return render_scene(shape, xs[sel], ys[sel], flux, psf_j_os, oversample,
+                            wing=wing_j, floor_e=floor)
+
     if per_spt:
         image_sources = np.zeros(shape, dtype=np.float32)
         for spt in np.unique(spts):
             sel = spts == spt
-            psf_spt = effective_psf_for_spt(
-                sim, sensorfilter, spt, 0.0, focus, oversample,
-                stamp_npix=n_stamp, jitter_sigma_mas=jitter_sigma_mas,
-                n_nodes=n_nodes,
-            )
             star_wavelength_nm[sel] = effective_wavelength_nm_for_spt(sensorfilter, str(spt))
-            image_sources += render_scene(
-                shape, xs[sel], ys[sel], rates[sel] * exptime, psf_spt,
-                oversample, wing=_wing_for(psf_spt), floor_e=wing_floor_e,
-            )
+            for _, psf_j, wy, wx in members:      # field outside, colour inside
+                psf_spt = effective_psf_for_spt(
+                    sim, sensorfilter, spt, 0.0, psf_j, oversample,
+                    stamp_npix=n_stamp, jitter_sigma_mas=jitter_sigma_mas,
+                    n_nodes=n_nodes,
+                )
+                image_sources += _stars(sel, psf_spt, _wing_for(psf_spt), wy, wx)
     else:
-        image_sources = render_scene(
-            shape, xs, ys, rates * exptime, psf_os, oversample,
-            wing=wing, floor_e=wing_floor_e,
-        )
+        image_sources = None
+        every = slice(None)
+        for _, psf_j, wy, wx in members:
+            if psf_j is psf:
+                psf_j_os, wing_j = psf_os, wing
+            else:
+                psf_j_os = render_psf(sim, psf_j, oversample=oversample, stamp_npix=n_stamp,
+                                      jitter_sigma_mas=jitter_sigma_mas,
+                                      wavelength_nm=wavelength_nm)
+                wing_j = _wing_for(psf_j_os)
+            part = _stars(every, psf_j_os, wing_j, wy, wx)
+            image_sources = part if image_sources is None else image_sources + part
+        if image_sources is None:                 # no member has weight (no stars)
+            image_sources = np.zeros(shape, dtype=np.float32)
 
     if extended_sources:
         kernels = {}
@@ -409,7 +450,7 @@ def simulate_field(
                 continue
             if chromatic_active:
                 psf_ext = effective_psf_for_spt(
-                    sim, sensorfilter, comp.template, comp.ebv, focus,
+                    sim, sensorfilter, comp.template, comp.ebv, psf,
                     oversample, stamp_npix=n_stamp,
                     jitter_sigma_mas=jitter_sigma_mas,
                 )
@@ -425,9 +466,7 @@ def simulate_field(
         # draw one and record it, so an unseeded run can still be repeated
         seed = secrets.randbits(32)
     rng = np.random.default_rng(seed)
-    out = add_noise_and_digitize(
-        image_sources, sim, exptime, n_reads, rng, add_noise=add_noise
-    )
+    out = Detector(sim).read_out(image_sources, exptime, n_reads, rng, add_noise=add_noise)
 
     catalog["x"] = np.asarray(xs, dtype=float)
     catalog["y"] = np.asarray(ys, dtype=float)
@@ -455,6 +494,8 @@ def simulate_field(
         "pa": float(pa),
         "sensorfilter": sensorfilter,
         "focus": int(focus),
+        "psf_source": type(psf).__name__,
+        "psf_key": psf_key(psf),
         "exptime": float(exptime),
         "n_reads": int(n_reads),
         "jitter_sigma_mas": (
@@ -505,13 +546,14 @@ def simulate_field(
             if sim.sensor.meta.get("well_depth") is not None
             else None
         ),
-        "chromatic": bool(chromatic),
+        "chromatic": chromatic_active,   # the mode that ran, not the request
         "n_extended": len(extended_sources) if extended_sources else 0,
         "wavelength_nm": psf_wavelength_nm,
     }
     if offset != (0.0, 0.0):   # only then: unchanged cards for the default pointing
         params.update(centre_ra=centre[0], centre_dec=centre[1],
                       offset_ra_arcsec=offset[0], offset_dec_arcsec=offset[1])
+    params.update(frame.subarray_params())
 
     result = SimulatedField(
         image_adu=out["image_adu"],

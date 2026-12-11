@@ -2,6 +2,69 @@
 
 ## Unreleased
 
+- `WCCObservation(..., psf=None)` and `simulate_field(..., psf=None)` (last parameter)
+  accept a PSF object, any `wcc_etc` `PSFSource` such as `AiryPSF`, `DefocusPSF` or
+  `CustomPSF` (`TypeError` otherwise). `psf=` and `focus=` are mutually exclusive
+  (`ValueError`); without either, the sensorfilter's `sim.default_psf` is used. A PSF
+  with an attribute `sensorfilter` is refused on another sensorfilter. `focus=` is
+  unchanged (same results). New helpers in `wcc_sim.psf`: `resolve_psf`,
+  `check_psf_for`, `psf_focus`, `psf_key`, `has_wavelength_model`, `render_psf`.
+  `chromatic.effective_psf` and `effective_psf_for_spt` take a PSF object instead of a
+  focus value (a focus value 0, 1 or 2 is still accepted).
+- New `params` keys and FITS cards `psf_source`/`PSFSRC` (class of the PSF) and
+  `psf_key`/`PSFKEY` (`psf.psf_key`: the PSF's `cache_key()` with file paths reduced to
+  file names). `CHROMPSF` (`params["chromatic"]`) now records whether spectrum-weighted
+  PSFs were applied, not whether they were requested. `wcc_phot.check_model_psf` raises
+  `ValueError` when a frame's `PSFKEY` differs from the PSF rebuilt from `FOCUS`
+  (`render_model_psf`, and `run_photometry` with a model PSF); files without `PSFKEY`
+  pass.
+- A PSF can report its own default stamp size: `psf.default_stamp(psf, sim)` asks a
+  method `default_stamp_px(ctx)`, `ctx` being the `DetectorPSFContext` at detector pitch
+  (new helper `psf.detector_context`); the answer must be a positive odd integer
+  (`ValueError` otherwise). Without the method: 257 px for a `DefocusPSF`, 129 px for
+  any other PSF. An explicit `stamp_npix` still wins.
+- New classmethod `wcc_sim.DetectorFrame.from_sensor(sensorfilter, centre,
+  offset_arcsec, pa, shape)` builds a detector frame (same arguments and result as
+  `detector_frame`); `DetectorFrame` is now exported from `wcc_sim`.
+  `wcc_sim.detector_frame` is deprecated: it still returns the same frame but emits a
+  `DeprecationWarning`; use `DetectorFrame.from_sensor`. `simulate_field`,
+  `simulate_image` and `simulate_grating_field` use the classmethod.
+- New method `wcc_sim.resample.Subgrid.render(members)`: PSF rendering of a sub-grid as
+  a sum over weighted PSF members, `members = [(psf_k, wing, blend, wy, wx)]` with weights
+  per sub-pixel row (wy) and column (wx). A plain PSF is the single member
+  `[(psf_k, wing, blend, 1.0, 1.0)]` and renders exactly as `render.render_subgrid` did
+  (its code is now the private `Subgrid._convolve`). New helper
+  `wcc_sim.psf.unit_weights(wy, wx)`. `render.render_subgrid(sub, psf_k, wing, blend)` is
+  deprecated: it still returns the same `Subgrid` but emits a `DeprecationWarning`; use
+  `sub.render([(psf_k, wing, blend, 1.0, 1.0)])`. `WCCObservation` uses the method.
+- Wavelengths in nm throughout: `psf.detector_context`, `psf.default_stamp`,
+  `psf.render_psf` and `psf.render_oversampled_psf` take the keyword-only
+  `wavelength_nm` [nm]; `detector_context` is the only place that converts it into the
+  wcc_etc context field `ctx.wavelength_m` [m]. Their keyword `wavelength_m` [m] is
+  deprecated: it still works (also positionally) but emits a `DeprecationWarning`; giving
+  both raises `TypeError`. `WCCObservation`, `simulate_field` and `chromatic.effective_psf`
+  pass `wavelength_nm`.
+- `psf.has_wavelength_model` also accepts a PSF that declares `follows_wavelength = True`.
+- `DetectorFrame` records where it lies on the sensor: new field `subarray = (y0, x0, ny,
+  nx)`, set by `from_sensor` from `shape`; the WCS reference pixel is the sensor centre in
+  frame pixels (unchanged for frames centred on the sensor).
+- FITS cards `SUBSTRT1/2`, `SUBSIZE1/2` (JWST convention) for frames that are whole-pixel
+  windows on the sensor; `RA_PNT`/`DEC_PNT` are documented as the sensor centre.
+- `DetectorFrame.sensor_offset()` and `DetectorFrame.psf_members(psf, ys, xs)`: the members
+  and weights of a position-dependent PSF at sensor positions; a plain PSF is one member
+  with weight 1.
+- `render_scene(..., floor_e=...)` accepts one wing floor per star.
+- `WCCObservation.psf(k, j=0)`: rendered PSF per sub-grid factor and PSF member.
+- `WCCObservation` and `simulate_field` render position-dependent PSFs (an object with
+  `weighted_members`) member by member; plain PSFs render exactly as before.
+- New class `wcc_sim.Detector(sim)` (module `wcc_sim.detectors`): the detector behind the
+  optics. `respond(light_e)` is its response to the light (identity for now; later charge
+  diffusion, flat field); `read_out(sources_e, exptime, n_reads, rng, add_noise=True,
+  sky=None)` computes `image_clean = respond(sources + sky * t) + dark * t`, then
+  saturation, Poisson and read noise and ADU, as `add_noise_and_digitize` did.
+  `render.add_noise_and_digitize` is now a wrapper of `Detector(sim).read_out` (same
+  results). `WCCObservation` (attribute `detector`) and `simulate_field` read out through
+  `Detector`; output unchanged.
 - `wcc_sim.simulate_grating_field` (module `wcc_sim.grating`): full-frame slitless
   grating images of a Gaia field on the IMX455 or the HWK4123, built on
   `wcc_etc.grating` (under development there; the design is provisional). The blue

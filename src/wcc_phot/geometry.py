@@ -1,6 +1,7 @@
 """Aperture/centroid geometry, with defaults derived from the wcc-sim PSF model."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
@@ -49,11 +50,42 @@ def geometry_from_r_ap(
     return PhotGeometry(r_ap, r_in, r_out, centroid_box, fit_shape, ee_fraction)
 
 
+@lru_cache(maxsize=None)
+def _focus_route_key(focus):
+    """PSFKEY of the PSF that wcc-sim's focus route builds for `focus`."""
+    from wcc_sim.psf import make_psf_source, psf_key
+
+    return psf_key(make_psf_source(focus))
+
+
+def check_model_psf(meta):
+    """ValueError if the model PSF cannot be rebuilt from the frame's FOCUS.
+
+    render_model_psf rebuilds the PSF from SENSORF, FOCUS and JITTER alone
+    (wcc_sim.psf.make_psf_source). A frame simulated with another PSF (psf=,
+    PSFKEY differs from the focus route's) would be fitted with the wrong
+    model. Frames without PSFKEY (written before the PSF was recorded in the
+    metadata) pass.
+    """
+    key = meta.get("psf_key")
+    if key is None or key == _focus_route_key(int(meta["focus"])):
+        return
+    raise ValueError(
+        f"frame simulated with PSF {meta.get('psf_source')} (PSFKEY {key}); "
+        f"wcc_phot rebuilds its model PSF from FOCUS={meta['focus']} only and "
+        "cannot reproduce it"
+    )
+
+
 def render_model_psf(meta, oversample=5):
-    """Oversampled model PSF for a frame's sensorfilter/focus/jitter."""
+    """Oversampled model PSF for a frame's sensorfilter/focus/jitter.
+
+    ValueError for a frame whose PSF is not the focus route's (check_model_psf).
+    """
     from wcc_sim.detectors import make_base_simulation
     from wcc_sim.psf import render_oversampled_psf
 
+    check_model_psf(meta)
     sim = make_base_simulation(meta["sensorfilter"])
     return render_oversampled_psf(
         sim,

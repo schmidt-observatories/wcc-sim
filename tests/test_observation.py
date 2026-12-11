@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from astropy.wcs import WCS
 
-from wcc_sim.detectors import detector_frame
+from wcc_sim.detectors import DetectorFrame
 from wcc_sim.fitsimage import ImageInput
 from wcc_sim.imagesource import SkyImageComponent
 from wcc_sim.observation import MemoryLimitError, WCCObservation
@@ -29,7 +29,7 @@ def component(ra=RA0, dec=DEC0, scale_mas=5.58, n=60, value=1e-3):
 
 
 def frame(shape=(161, 161)):   # > 129 px stamp + component
-    return detector_frame(SF, (RA0, DEC0), shape=shape)
+    return DetectorFrame.from_sensor(SF, (RA0, DEC0), shape=shape)
 
 
 def test_psf_cached_and_no_wing_option():
@@ -142,7 +142,7 @@ def test_subgrid_override():
 def test_write_and_read_back(tmp_path):
     from astropy.io import fits
 
-    det = detector_frame(SF, (RA0, DEC0), offset_arcsec=(0.1, -0.05), pa=20, shape=(161, 161))
+    det = DetectorFrame.from_sensor(SF, (RA0, DEC0), offset_arcsec=(0.1, -0.05), pa=20, shape=(161, 161))
     field = WCCObservation(component(), det, focus=0).expose(exptime=20.0, seed=1)
     path = tmp_path / "img.fits"
     field.write(path)

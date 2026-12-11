@@ -1,15 +1,13 @@
 """Place PSF stamps on the detector grid and apply the ETC noise model."""
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
-from astropy import units as u
-from wcc_etc.psfsim import saturation_mask_from_image_e
 
-from .detectors import saturation_level_e
-from .starflux import sky_and_dark_rates
+from .detectors import Detector
 
-#: float64 alive at the peak of render_subgrid per detector pixel of the stamp-padded
+#: float64 alive at the peak of Subgrid.render per detector pixel of the stamp-padded
 #: footprint (accumulated output, one phase result, oaconvolve blocks); measured
 #: maximum 11.9 at k = 1 for stamps of 33-1025 px.
 RENDER_FLOATS_PER_PADDED_PIXEL = 12
@@ -96,7 +94,7 @@ def unit_stamp(psf_os, sx, sy, oversample, wing=None, blend=None):
     pixels. With a `wing` model the outer annulus is crossfaded into the smooth
     wing and the scattered-light halo is added (see wing_blend); the flux
     normalisation 1 / wing.flux_norm(half) is left to the caller. Shared by
-    add_star (stars) and render_subgrid (images), so both draw the same stamp.
+    add_star (stars) and resample.Subgrid.render (images), so both draw the same stamp.
     """
     stamp = bin_oversampled(np.roll(psf_os, (sy, sx), axis=(0, 1)), oversample)
     if wing is None:
@@ -153,46 +151,14 @@ def add_star(image, psf_os, x, y, flux_e, oversample, wing=None, floor_e=None,
 
 
 def render_subgrid(sub, psf_k, wing=None, blend=None):
-    """PSF-convolve light on a detector-aligned sub-grid and bin it to detector pixels.
-
-    `sub` is a resample.Subgrid (data per sub-pixel, k sub-pixels per detector
-    pixel, origin y0, x0); `psf_k` is the PSF oversampled by the same k. Polyphase
-    rendering: the sub-pixels at offset (p, q) inside their detector pixel all use
-    the same shifted stamp (unit_stamp), so data[p::k, q::k] is convolved with it
-    and the k*k results are summed. Identical to one add_star(floor_e=None) per
-    sub-pixel, at detector resolution only. No halo is drawn beyond the stamp
-    (as in render_extended). Returns a Subgrid with k = 1 whose origin is shifted
-    by half a stamp (the convolution's border); total_in is passed through.
-    """
-    from scipy.signal import oaconvolve
-
-    from .resample import Subgrid
-
-    k = int(sub.k)
-    if psf_k.shape[0] % k or psf_k.shape[0] != psf_k.shape[1]:
-        raise ValueError(f"PSF shape {psf_k.shape} is not square with a multiple of "
-                         f"k = {k} samples per side")
-    n_stamp = psf_k.shape[0] // k
-    if n_stamp % 2 == 0:
-        raise ValueError(f"PSF stamp must be odd, got {n_stamp} px")
-    half = n_stamp // 2
-    if wing is not None and blend is None:
-        blend = wing_blend(n_stamp, wing)
-    shift = (k - 1) // 2
-    out = None
-    for p in range(k):
-        for q in range(k):
-            stamp = unit_stamp(psf_k, q - shift, p - shift, k, wing, blend)
-            part = oaconvolve(np.asarray(sub.data[p::k, q::k], dtype=float), stamp,
-                              mode="full")
-            out = part if out is None else out + part
-    if wing is not None:
-        out = out / wing.flux_norm(float(half))
-    return Subgrid(out, sub.y0 - half, sub.x0 - half, 1, sub.total_in)
+    """Deprecated alias of resample.Subgrid.render; warns, then returns the same Subgrid."""
+    warnings.warn("render_subgrid is deprecated; use Subgrid.render (wcc_sim.resample)",
+                  DeprecationWarning, stacklevel=2)
+    return sub.render([(psf_k, wing, blend, 1.0, 1.0)])
 
 
 def render_peak_bytes(box, k, stamp_npix):
-    """Estimated peak memory [bytes] while render_subgrid runs; 0 if box is None.
+    """Estimated peak memory [bytes] while Subgrid.render runs; 0 if box is None.
 
     box : (y0, y1, x0, x1) footprint on the detector; ny, nx = its size [detector px]
     k : sub-grid factor; the resampled sub-grid (n_sub values) is kept during rendering
@@ -210,14 +176,66 @@ def render_peak_bytes(box, k, stamp_npix):
 
 def render_scene(shape, xs, ys, fluxes_e, psf_os, oversample, wing=None,
                  floor_e=None):
-    """Sum of PSF stamps (e-) for all stars on a float32 (ny, nx) grid."""
+    """Sum of PSF stamps (e-) for all stars on a float32 (ny, nx) grid.
+
+    Every star gets the same PSF, placed to 1/oversample px and scaled to its flux; with
+    a wing model, its wing is continued beyond the stamp down to a floor.
+
+    Parameters
+    ----------
+    shape : (int, int)
+        (ny, nx) [px], size of the returned image (the frame).
+    xs, ys : float or 1-D array
+        Star positions [px] on that image, column (x) and row (y), 0-based with integers at
+        pixel centres; equal length. A star whose stamp misses the image is skipped; a
+        stamp at the edge is clipped.
+    fluxes_e : float or 1-D array
+        Total flux of each star [e-] (rate x exposure time), one value per star.
+    psf_os : 2-D array
+        PSF stamp oversampled by `oversample`: square, n_stamp * oversample samples per
+        side (n_stamp odd, the stamp size in detector pixels), normalised to sum 1; the
+        same for all stars.
+    oversample : int
+        Samples per detector pixel of `psf_os` (odd); the step of the sub-pixel placement
+        is 1/oversample px.
+    wing : wcc_sim.wings.WingModel or CombinedWing, optional
+        Wing model of `psf_os`: the stamp's outer annulus is crossfaded into it, the
+        scattered-light halo (CombinedWing) is added, and each star's flux is divided by
+        wing.flux_norm so that stamp and wing together carry it. None draws the bare
+        stamp.
+    floor_e : None, float or 1-D array, optional
+        Where each star's wing beyond the stamp ends [e-/px]: it is drawn out to the
+        radius where flux x wing profile falls to the star's floor. None: no wing beyond
+        the stamp; a float: the same floor for all stars; an array: one floor per star,
+        same length as `fluxes_e`. A field-dependent PSF renders each member j with
+        floor_e x w_j, so that its wing ends where the star's whole wing reaches the floor.
+        Ignored without `wing`.
+
+    Returns
+    -------
+    numpy.ndarray
+        float32, shape `shape`: the summed star light [e- per detector pixel], noise-free;
+        sky, dark, noise and digitisation are added later (add_noise_and_digitize).
+
+    Raises
+    ------
+    ValueError
+        `floor_e` given per star with a shape other than that of `fluxes_e`.
+    """
     image = np.zeros(shape, dtype=np.float32)
     blend = None
     if wing is not None:
         blend = wing_blend(psf_os.shape[0] // oversample, wing)
-    for x, y, f in zip(np.atleast_1d(xs), np.atleast_1d(ys), np.atleast_1d(fluxes_e)):
+    fluxes = np.atleast_1d(fluxes_e)
+    if floor_e is None or np.ndim(floor_e) == 0:
+        floors = [floor_e] * len(fluxes)
+    else:
+        floors = np.asarray(floor_e, dtype=float)
+        if floors.shape != fluxes.shape:
+            raise ValueError(f"floor_e has shape {floors.shape}, fluxes {fluxes.shape}")
+    for x, y, f, fl in zip(np.atleast_1d(xs), np.atleast_1d(ys), fluxes, floors):
         add_star(image, psf_os, float(x), float(y), float(f), oversample,
-                 wing=wing, floor_e=floor_e, blend=blend)
+                 wing=wing, floor_e=None if fl is None else float(fl), blend=blend)
     return image
 
 
@@ -242,46 +260,11 @@ def add_noise_and_digitize(image_sources_e, sim, exptime, n_reads, rng, add_nois
                            sky=None):
     """Apply sky+dark, per-frame saturation, Poisson + read noise, ADU conversion.
 
-    ETC semantics (wcc_etc.simulation): read-noise variance scales with
-    n_reads; saturation is evaluated on the per-frame expectation. `sky`
-    [e-/s/pix, scalar or array broadcastable to the image] replaces the sky rate
-    of `sim` (the grating sky differs between the two halves).
+    Wrapper of detectors.Detector(sim).read_out, which holds the noise model: ETC semantics
+    (wcc_etc.simulation), read-noise variance scales with n_reads, saturation is evaluated
+    on the per-frame expectation. `sky` [e-/s/pix, scalar or array broadcastable to the
+    image] replaces the sky rate of `sim` (the grating sky differs between the two halves).
+    Returns a dict with image_clean, image_e, image_adu (float32) and satmask (bool).
     """
-    n_reads = int(n_reads)
-    if n_reads < 1:
-        raise ValueError(f"n_reads must be >= 1, got {n_reads}")
-    sensor = sim.sensor
-    gain = float(sensor.gain.to(u.electron / u.ct).value)
-    read_noise = float(sensor.read_noise.value)
-    adc_max = float(sensor.adc_max.to(u.ct).value)
-    bias = float(sensor.bias_level.to(u.ct).value)
-    sim_sky, dark = sky_and_dark_rates(sim)
-    if sky is None:
-        sky = sim_sky
-
-    image_clean = image_sources_e + np.asarray((sky + dark) * exptime, dtype=np.float32)
-
-    per_frame = image_clean / n_reads
-    satmask = saturation_mask_from_image_e(sensor, per_frame)
-
-    cap_frame_e = saturation_level_e(sensor)
-    expectation = np.minimum(image_clean, np.float32(n_reads * cap_frame_e))
-
-    if add_noise:
-        image_e = rng.poisson(expectation.astype(np.float64)).astype(np.float32)
-        image_e += rng.normal(
-            0.0, read_noise * np.sqrt(n_reads), size=image_e.shape
-        ).astype(np.float32)
-    else:
-        # the delivered frame respects the well ceiling with or without noise
-        image_e = expectation.astype(np.float32)
-
-    image_adu = np.clip(image_e / gain + bias, 0.0, n_reads * adc_max).astype(
-        np.float32
-    )
-    return {
-        "image_clean": image_clean.astype(np.float32),
-        "image_e": image_e,
-        "image_adu": image_adu,
-        "satmask": np.asarray(satmask, dtype=bool),
-    }
+    return Detector(sim).read_out(image_sources_e, exptime, n_reads, rng,
+                                  add_noise=add_noise, sky=sky)

@@ -12,11 +12,13 @@ from . import __version__ as wcc_sim_version
 
 # params-dict key -> (FITS card, comment)
 _CARDS = {
-    "ra": ("RA_PNT", "[deg] pointing RA (ICRS), array center"),
-    "dec": ("DEC_PNT", "[deg] pointing Dec (ICRS), array center"),
+    "ra": ("RA_PNT", "[deg] pointing RA (ICRS), sensor center"),
+    "dec": ("DEC_PNT", "[deg] pointing Dec (ICRS), sensor center"),
     "pa": ("PA", "[deg] position angle, E of N"),
     "sensorfilter": ("SENSORF", "wcc_etc sensorfilter (kind:band)"),
     "focus": ("FOCUS", "[waves] defocus (0=in-focus)"),
+    "psf_source": ("PSFSRC", "PSF class (wcc_etc PSFSource)"),
+    "psf_key": ("PSFKEY", "PSF identity: cache_key, paths as file names"),
     "exptime": ("EXPTIME", "[s] total exposure time"),
     "n_reads": ("NREADS", "coadded frames (ETC semantics)"),
     "jitter_sigma_mas": ("JITTER", "[mas] jitter Gaussian sigma"),
@@ -26,6 +28,10 @@ _CARDS = {
     "n_sources": ("NSRC", "number of injected sources"),
     "plate_scale_mas": ("PLTSCL", "[mas/pix] plate scale"),
     "n_pixels": ("NPIX", "pixels in the array"),
+    "subarray_start_x": ("SUBSTRT1", "first sensor column of the frame (1-based)"),
+    "subarray_start_y": ("SUBSTRT2", "first sensor row of the frame (1-based)"),
+    "subarray_size_x": ("SUBSIZE1", "[px] frame columns read out"),
+    "subarray_size_y": ("SUBSIZE2", "[px] frame rows read out"),
     "stamp_npix": ("STAMPPIX", "[pix] PSF stamp size (odd)"),
     "oversample": ("PSFOVER", "PSF stamp oversampling factor"),
     "add_noise": ("ADDNOISE", "noise realization applied"),
@@ -48,7 +54,7 @@ _CARDS = {
     "wing_alpha": ("WINGA", "wing power-law slope (empty if wings off)"),
     "wing_c": ("WINGC", "wing amplitude [frac/pix at r=1px]"),
     "wing_floor_e": ("WINGFLR", "[e-/pix] wing truncation floor"),
-    "chromatic": ("CHROMPSF", "spectrum-weighted effective PSFs used"),
+    "chromatic": ("CHROMPSF", "spectrum-weighted effective PSFs applied"),
     "n_extended": ("NEXTSRC", "number of extended-source components"),
     # image simulations (WCCObservation / simulate_image); per component: COMP
     "centre_ra": ("CEN_RA", "[deg] centre the pointing offset is applied to"),

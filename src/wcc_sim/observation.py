@@ -5,7 +5,7 @@ where the detector looks (a DetectorFrame: WCS with pointing, offset and pa,
 shape, pixel scale, filter) and how the instrument is set up (focus, jitter,
 PSF wings, scattered-light halo). The PSF is built for whatever sub-grid
 factor k a component needs, the same way simulate_field builds it, and the
-components are rendered with render.render_subgrid and placed into the frame.
+components are rendered with resample.Subgrid.render and placed into the frame.
 
 WCCObservation is the process (e-/s, no exposure time); expose() turns it into
 one exposure, a SimulatedField (the product: ADU, noise, saturation, FITS
@@ -21,13 +21,12 @@ import numpy as np
 from astropy import units as u
 from astropy.table import Table
 
-from .detectors import get_geometry, make_base_simulation, saturation_level_e
+from .detectors import Detector, get_geometry, make_base_simulation, saturation_level_e
 from .extended import MemoryEstimate
 from .fluxrate import band_fluxes, flux_to_rate
 from .pipeline import SimulatedField, _core_wing
-from .psf import DEFAULT_STAMP, render_oversampled_psf
-from .render import (add_noise_and_digitize, bin_oversampled, render_peak_bytes,
-                     render_subgrid, wing_blend)
+from .psf import default_stamp, psf_focus, psf_key, render_psf, resolve_psf
+from .render import bin_oversampled, render_peak_bytes, wing_blend
 from .scatter import halo_for_sensorfilter
 from .starflux import sky_and_dark_rates
 from .wings import CombinedWing, fit_wing_model
@@ -81,9 +80,18 @@ def _common(table, column):
 
 
 class WCCObservation:
-    """Extended sources observed with a placed WCC detector."""
+    """Extended sources observed with a placed WCC detector.
 
-    def __init__(self, components, frame, *, focus=None, jitter_sigma_mas=None,
+    The PSF is `psf` (any wcc_etc PSFSource: AiryPSF, DefocusPSF, CustomPSF, ...)
+    or, mutually exclusive with it, `focus` (0, 1 or 2 waves of defocus; to be
+    dropped in a later release); without either, the sensorfilter's own PSF
+    (`sim.default_psf`: Airy, or the Huygens defocus PSF of a defocused sensor).
+    The stamp size defaults to psf.default_stamp (the PSF's default_stamp_px,
+    else 129/257); `self.focus` (FOCUS card)
+    is derived from the PSF.
+    """
+
+    def __init__(self, components, frame, *, focus=None, psf=None, jitter_sigma_mas=None,
                  wavelength_nm=None, stamp_npix=None, wings=True, scatter=True,
                  scatter_fraction=None, gain_mode=None, subgrid=None,
                  max_memory_gb=DEFAULT_MAX_MEMORY_GB):
@@ -101,9 +109,15 @@ class WCCObservation:
         self.max_memory_gb = max_memory_gb
         self.sim = make_base_simulation(frame.sensorfilter, gain_mode=gain_mode)
         self.geom = get_geometry(frame.sensorfilter, sim=self.sim)
-        self.focus = self.geom.default_focus if focus is None else int(focus)
-        self.stamp_npix = DEFAULT_STAMP[self.focus] if stamp_npix is None else stamp_npix
+        # the PSF object; `psf_source` because self.psf(k) is the rendered PSF
+        self.psf_source = resolve_psf(self.sim, None if focus is None else int(focus), psf,
+                                      sensorfilter=frame.sensorfilter)
+        self.focus = psf_focus(self.psf_source)
+        self.stamp_npix = (default_stamp(
+            self.psf_source, self.sim, jitter_sigma_mas, wavelength_nm=wavelength_nm)
+            if stamp_npix is None else stamp_npix)
         self._psf_cache = {}
+        self.detector = Detector(self.sim)
         self._halo = None
         self._subs = None    # per component: (rate_map Subgrid, rendered k = 1 Subgrid)
 
@@ -124,26 +138,42 @@ class WCCObservation:
                 self.frame.sensorfilter, frac_total=self.scatter_fraction, sim=self.sim)
         return self._halo
 
-    def psf(self, k):
-        """(psf_k, wing, blend) for sub-grid factor k, built once per k.
+    def psf(self, k, j=0):
+        """(psf_k, wing, blend) for sub-grid factor k and PSF member j, built once per (k, j).
 
-        psf_k is the PSF oversampled by k (render_oversampled_psf); with wings, the
-        wing is fitted to the binned stamp and combined with the scattered-light
-        halo, exactly as in simulate_field.
+        j: member index, as in DetectorFrame.psf_members; the member's PSF is self._member(j).
+        psf(k) (j = 0) of a plain PSF is self.psf_source, as before. psf_k is the member
+        oversampled by k (psf.render_psf); with wings, the wing is fitted to the binned stamp
+        and combined with the scattered-light halo, exactly as in simulate_field. The halo is
+        shared by all members.
         """
-        if k not in self._psf_cache:
-            wave_m = None if self.wavelength_nm is None else float(self.wavelength_nm) * 1e-9
-            psf_k = render_oversampled_psf(
-                self.sim, self.focus, oversample=k, stamp_npix=self.stamp_npix,
-                jitter_sigma_mas=self.jitter_sigma_mas, wavelength_m=wave_m)
+        key = (k, j)
+        if key not in self._psf_cache:
+            psf_k = render_psf(
+                self.sim, self._member(j), oversample=k, stamp_npix=self.stamp_npix,
+                jitter_sigma_mas=self.jitter_sigma_mas, wavelength_nm=self.wavelength_nm)
             wing = blend = None
             if self.wings:
                 wing = fit_wing_model(bin_oversampled(psf_k, k))
                 if self.scatter:
                     wing = CombinedWing(core=wing, halo=self._get_halo())
                 blend = wing_blend(self.stamp_npix, wing)
-            self._psf_cache[k] = (psf_k, wing, blend)
-        return self._psf_cache[k]
+            self._psf_cache[key] = (psf_k, wing, blend)
+        return self._psf_cache[key]
+
+    def _member(self, j):
+        """The PSF of member index j: self.psf_source for a plain PSF (j = 0 only); member j of
+        a position-dependent PSF (psf_source.member(j), the object its weighted_members and
+        hence DetectorFrame.psf_members return)."""
+        if not getattr(self.psf_source, "position_dependent", False):
+            if j != 0:
+                raise ValueError(f"a plain PSF has only member 0, got j = {j!r}")
+            return self.psf_source
+        return self.psf_source.member(j)
+
+    def _subgrid_ks(self):
+        """Sub-grid factors rendered so far, sorted."""
+        return sorted({key[0] for key in self._psf_cache})
 
     # -- rendering ---------------------------------------------------------------- #
 
@@ -217,9 +247,19 @@ class WCCObservation:
             for comp in self.components:
                 sub = comp.rate_map(f.wcs, f.shape, f.plate_scale_mas, f.sensorfilter,
                                     k=self.subgrid)
-                cut = None if sub is None else render_subgrid(sub, *self.psf(sub.k))
+                cut = None if sub is None else sub.render(self._weighted_members(sub))
                 self._subs.append((sub, cut))
         return self._subs
+
+    def _weighted_members(self, sub):
+        """Members of Subgrid.render for one sub-grid: rendered member PSFs and their
+        weights at the sub-pixel centres y0 + (i + 1/2)/k - 1/2 (frame coordinates)."""
+        k = int(sub.k)
+        ny, nx = sub.data.shape
+        rows = sub.y0 + (np.arange(ny) + 0.5) / k - 0.5
+        cols = sub.x0 + (np.arange(nx) + 0.5) / k - 0.5
+        return [(*self.psf(k, j), wy, wx)
+                for j, _, wy, wx in self.frame.psf_members(self.psf_source, rows, cols)]
 
     def rate_cutouts(self):
         """One detector-resolution Subgrid (k = 1, e-/s per pixel) per component.
@@ -263,6 +303,8 @@ class WCCObservation:
                 if self.wavelength_nm is None else float(self.wavelength_nm))
         return {"ra": float(f.pointing[0]), "dec": float(f.pointing[1]), "pa": float(f.pa),
                 "sensorfilter": f.sensorfilter, "focus": self.focus,
+                "psf_source": type(self.psf_source).__name__,
+                "psf_key": psf_key(self.psf_source),
                 "jitter_sigma_mas": jitter, "wavelength_nm": wave,
                 "nx": int(nx), "ny": int(ny), "n_pixels": int(nx) * int(ny),
                 "plate_scale_mas": float(f.plate_scale_mas),
@@ -272,7 +314,8 @@ class WCCObservation:
                 "centre_ra": float(centre[0]), "centre_dec": float(centre[1]),
                 "offset_ra_arcsec": float(f.offset_arcsec[0]),
                 "offset_dec_arcsec": float(f.offset_arcsec[1]),
-                "subgrid_k": ",".join(str(k) for k in sorted(self._psf_cache))}
+                "subgrid_k": ",".join(str(k) for k in self._subgrid_ks()),
+                **f.subarray_params()}
 
     def components_table(self):
         """One row per component (COMP extension): source, rates, k, placement, fluxes.
@@ -316,7 +359,7 @@ class WCCObservation:
     def expose(self, exptime=90.0, n_reads=1, seed=None, add_noise=True):
         """One exposure: rate_image() x exptime, sky + dark, noise, ADU -> SimulatedField.
 
-        Same detector model as simulate_field (render.add_noise_and_digitize);
+        Same detector model as simulate_field (detectors.Detector.read_out);
         the catalogue is empty (no stars), the components are in
         SimulatedField.components (written as the COMP extension). A missing seed
         is drawn and recorded so the exposure can be repeated.
@@ -330,15 +373,16 @@ class WCCObservation:
         if seed is None:
             seed = secrets.randbits(32)
         image_e = self.rate_image() * np.float32(exptime)
-        out = add_noise_and_digitize(image_e, self.sim, exptime, n_reads,
-                                     np.random.default_rng(seed), add_noise=add_noise)
+        out = self.detector.read_out(
+            image_e, exptime, n_reads, np.random.default_rng(seed), add_noise=add_noise)
 
         comps = self.components_table()
         sensor = self.sim.sensor
         sky, dark = sky_and_dark_rates(self.sim)
         halo = self._get_halo()
-        k_first = sorted(self._psf_cache)[0] if self._psf_cache else None
-        psf_k, wing, _ = self._psf_cache[k_first] if k_first else (None, None, None)
+        ks = self._subgrid_ks()
+        k_first = ks[0] if ks else None
+        psf_k, wing, _ = self.psf(k_first) if k_first else (None, None, None)
         total = float(np.sum(comps["total_e_s"])) if len(comps) else 0.0
         fl = band_fluxes(total, self.frame.sensorfilter)
         params = self.params | {

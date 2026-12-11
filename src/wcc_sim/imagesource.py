@@ -5,12 +5,12 @@ physical units (BUNIT), a celestial WCS and an optional BAND. Its rate_map
 converts the image to e-/s for a WCC filter (fluxrate.flux_to_rate, flat
 spectrum; warns if BAND differs) and resamples it flux-conservingly onto the
 detector sub-grid (resample.py). Pointing, offset and rotation are not part of
-the component: they are in the detector WCS (detectors.detector_frame).
+the component: they are in the detector WCS (DetectorFrame.from_sensor).
 
 Not to be confused with extended.ImageComponent (an AB-calibrated image, e.g. a
 PHANGS-HST mosaic, for simulate_field's extended_sources): that one is
 reprojected bilinearly onto the frame and convolved at detector resolution;
-SkyImageComponent is rendered on the sub-grid (render.render_subgrid), which
+SkyImageComponent is rendered on the sub-grid (resample.Subgrid.render), which
 keeps compact structure in images finer than the detector pixel.
 """
 

@@ -7,9 +7,11 @@ integral of S(lambda) T(lambda) over node sub-bands (T = total throughput,
 sim.sensor.bandpass). Per-wavelength image convolution is never needed for
 a component with a single spectrum.
 
-Only the in-focus Airy PSF has a wavelength model; wcc_etc.DefocusPSF is a
-fixed measured Huygens image and the defocused PSF is geometry-dominated,
-so focus=1,2 return the monochromatic stamp (documented passthrough).
+The weighted sum is a wcc_etc PolychromaticPSF (nodes and weights from
+band_nodes) rendered with psf.render_psf. Only PSFs with a wavelength model
+(psf.has_wavelength_model: Airy, or "waves" scaling) are weighted;
+wcc_etc.DefocusPSF is a fixed measured Huygens image, so focus=1,2 return the
+monochromatic stamp (documented passthrough).
 
 Reddening enters twice, consistently: attenuation_factor() gives the
 band-averaged rate multiplier for a Fitzpatrick (1999) R_V=3.1 curve, and
@@ -17,19 +19,20 @@ band_nodes(ebv=...) reddens the weights so a dusty source also gets a
 redder effective PSF. wcc_etc itself is never modified.
 """
 
+from collections import OrderedDict
 from functools import lru_cache
 
 import numpy as np
 from astropy import units as u
 from dust_extinction.parameter_averages import F99
+from wcc_etc import PolychromaticPSF
 from wcc_etc.scene import get_scene_element
 
 from .detectors import make_base_simulation
-from .psf import DEFAULT_STAMP, render_oversampled_psf
+from .psf import default_stamp, has_wavelength_model, make_psf_source, render_psf
 
 _N_WAVE = 4096  # fine-grid points for band integrals
 _trapezoid = getattr(np, "trapezoid", None) or np.trapz  # numpy<2 has no trapezoid
-_EFF_PSF_CACHE = {}
 
 
 def band_support(sim, frac=0.005):
@@ -90,63 +93,79 @@ def band_nodes(sim, spectrum, n_nodes=7, ebv=0.0, rv=3.1):
     return waves_aa * 1e-10, weights / total
 
 
-def effective_psf(sim, focus, spectrum=None, oversample=11, stamp_npix=None,
-                  jitter_sigma_mas=None, n_nodes=7, ebv=0.0):
-    """Spectrum-weighted oversampled PSF.
+# Effective PSFs per spectral template, shared by all calls whose PSF has the
+# same identity (cache_key()); least recently used entries are dropped beyond
+# _EFF_PSF_CACHE_MAX. Each entry holds (psf, result): keeping the PSF alive
+# means an id()-based key (CustomPSF) cannot be reused meanwhile.
+_EFF_PSF_CACHE_MAX = 64
+_EFF_PSF_CACHE = OrderedDict()
 
-    Monochromatic passthrough at the pivot wavelength when focus != 0 (no
-    wavelength model) or spectrum is None. With ``n_nodes == 1`` the PSF is
-    monochromatic at the spectrum's effective wavelength -- the ETC's own
-    choice, and the default for point sources in simulate_field.
+
+def _as_psf(psf):
+    """A wcc_etc PSFSource, or a focus value 0/1/2 (the focus route, kept until focus= is dropped)."""
+    return make_psf_source(psf) if isinstance(psf, (int, np.integer)) else psf
+
+
+def effective_psf(sim, psf, spectrum=None, oversample=11, stamp_npix=None,
+                  jitter_sigma_mas=None, n_nodes=7, ebv=0.0):
+    """Spectrum-weighted oversampled PSF: sum_i w_i PSF(lambda_i).
+
+    `psf`: a wcc_etc PSFSource, or a focus value 0/1/2 (focus route). The sum
+    is a PolychromaticPSF(band_nodes(...), base=psf). Monochromatic
+    passthrough at the pivot wavelength without a wavelength model
+    (has_wavelength_model; focus != 0) or without a spectrum. With
+    ``n_nodes == 1`` the PSF is monochromatic at the spectrum's effective
+    wavelength -- the ETC's own choice, and the default for point sources in
+    simulate_field.
     """
     if n_nodes < 1:
         raise ValueError(f"n_nodes must be >= 1, got {n_nodes}")
-    if focus != 0 or spectrum is None:
-        return render_oversampled_psf(
-            sim, focus, oversample=oversample, stamp_npix=stamp_npix,
-            jitter_sigma_mas=jitter_sigma_mas,
-        )
+    psf = _as_psf(psf)
+    if stamp_npix is None:
+        stamp_npix = default_stamp(psf, sim, jitter_sigma_mas)
+    kw = dict(oversample=oversample, stamp_npix=stamp_npix,
+              jitter_sigma_mas=jitter_sigma_mas)
+    if not has_wavelength_model(psf) or spectrum is None:
+        return render_psf(sim, psf, **kw)
     if n_nodes == 1:
-        return render_oversampled_psf(
-            sim, focus, oversample=oversample, stamp_npix=stamp_npix,
-            jitter_sigma_mas=jitter_sigma_mas,
-            wavelength_m=effective_wavelength_m(sim, spectrum, ebv=ebv),
-        )
+        return render_psf(
+            sim, psf, wavelength_nm=effective_wavelength_m(sim, spectrum, ebv=ebv) * 1e9, **kw)
     waves_m, weights = band_nodes(sim, spectrum, n_nodes=n_nodes, ebv=ebv)
-    psf = None
-    for w_m, wt in zip(waves_m, weights):
-        p = render_oversampled_psf(
-            sim, focus, oversample=oversample, stamp_npix=stamp_npix,
-            jitter_sigma_mas=jitter_sigma_mas, wavelength_m=w_m,
-        )
-        psf = wt * p if psf is None else psf + wt * p
-    return psf
+    return render_psf(sim, PolychromaticPSF(waves_m, weights, base=psf), **kw)
 
 
-def effective_psf_for_spt(sim, sensorfilter, spt, ebv, focus, oversample,
+def effective_psf_for_spt(sim, sensorfilter, spt, ebv, psf, oversample,
                           stamp_npix=None, jitter_sigma_mas=None, n_nodes=7):
     """Cached effective PSF for one spectral template (+ optional reddening).
 
-    `spt` is coerced to str for the wcc_etc type-is-str dispatch. The cache
-    key resolves jitter/stamp defaults first so equivalent calls share.
+    `psf` as in effective_psf. `spt` is coerced to str for the wcc_etc
+    type-is-str dispatch. The cache key resolves jitter/stamp defaults first so
+    equivalent calls share; it holds the PSF's cache_key(), so different PSFs
+    never share an entry.
     """
+    psf = _as_psf(psf)
     if stamp_npix is None:
-        stamp_npix = DEFAULT_STAMP[focus]
+        stamp_npix = default_stamp(psf, sim, jitter_sigma_mas)
     if jitter_sigma_mas is None:
         jitter_sigma_mas = float(sim.telescope.jitter_sigma.to("mas").value)
     key = (
-        sensorfilter, str(spt), round(float(ebv), 4), int(focus),
+        sensorfilter, str(spt), round(float(ebv), 4), psf.cache_key(),
         int(oversample), int(stamp_npix), round(float(jitter_sigma_mas), 3),
         int(n_nodes),
     )
-    if key not in _EFF_PSF_CACHE:
-        spectrum = get_scene_element(str(spt), mag=15.0).spectrum
-        _EFF_PSF_CACHE[key] = effective_psf(
-            sim, focus, spectrum, oversample=oversample,
-            stamp_npix=stamp_npix, jitter_sigma_mas=jitter_sigma_mas,
-            n_nodes=n_nodes, ebv=float(ebv),
-        )
-    return _EFF_PSF_CACHE[key]
+    hit = _EFF_PSF_CACHE.get(key)
+    if hit is not None:
+        _EFF_PSF_CACHE.move_to_end(key)
+        return hit[1]
+    spectrum = get_scene_element(str(spt), mag=15.0).spectrum
+    out = effective_psf(
+        sim, psf, spectrum, oversample=oversample, stamp_npix=stamp_npix,
+        jitter_sigma_mas=jitter_sigma_mas, n_nodes=n_nodes, ebv=float(ebv),
+    )
+    _EFF_PSF_CACHE[key] = (psf, out)
+    if len(_EFF_PSF_CACHE) > _EFF_PSF_CACHE_MAX:
+        _EFF_PSF_CACHE.popitem(last=False)
+    return out
 
 
 @lru_cache(maxsize=256)

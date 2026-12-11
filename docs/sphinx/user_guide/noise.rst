@@ -1,9 +1,10 @@
 Noise and saturation
 ====================
 
-:func:`~wcc_sim.render.add_noise_and_digitize` applies the ``wcc_etc`` noise
+:meth:`wcc_sim.detectors.Detector.read_out` applies the ``wcc_etc`` noise
 model to the rendered source image, following the ETC's semantics exactly so
-that measured SNRs match ETC predictions.
+that measured SNRs match ETC predictions. :func:`~wcc_sim.render.add_noise_and_digitize`
+is a wrapper of it (``Detector(sim).read_out(...)``).
 
 The model
 ---------

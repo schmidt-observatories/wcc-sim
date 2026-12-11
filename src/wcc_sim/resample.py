@@ -42,7 +42,7 @@ class Subgrid(NamedTuple):
 
     `data` is in the input's units per sub-pixel (e-/s after
     SkyImageComponent.rate_map). k = 1 means detector resolution, e.g. the output of
-    render.render_subgrid.
+    Subgrid.render.
     """
 
     data: np.ndarray   # value per sub-pixel, in the input's units
@@ -50,6 +50,85 @@ class Subgrid(NamedTuple):
     x0: int            # detector pixel of the cutout's first column
     k: int             # sub-pixels per detector pixel (odd)
     total_in: float    # input sum, before clipping to the detector
+
+    def render(self, members):
+        """PSF-convolve the light of this sub-grid with weighted PSF members and bin it to
+        detector pixels: sum_j (self * w_j) convolved with P_j.
+
+        members: [(psf_k, wing, blend, wy, wx)], one tuple per PSF member j: the member
+        oversampled by the same k as this sub-grid, its wing model and precomputed crossfade
+        (render.wing_blend; None, None without wings), and its weights per sub-pixel row (wy,
+        length data.shape[0]) and column (wx, length data.shape[1]) of this sub-grid, so
+        w_j = wy[:, None] * wx[None, :]; scalars are allowed. A plain PSF is the single member
+        [(psf_k, wing, blend, 1.0, 1.0)] and is convolved exactly as before (bit-identical).
+        With several members, each weighted input is cropped to the non-zero support of its
+        weights in whole detector pixels (multiples of k sub-pixels, so the polyphase phases
+        data[p::k, q::k] stay aligned), convolved, and the outputs are added at their own
+        origins. Returns a Subgrid with k = 1 whose origin is shifted by half of the largest
+        stamp (the convolution's border); total_in is passed through.
+        """
+        from .psf import unit_weights
+
+        if len(members) == 1 and unit_weights(members[0][3], members[0][4]):
+            return self._convolve(*members[0][:3])
+        k = int(self.k)
+        ny, nx = self.data.shape
+        half = max(m[0].shape[0] // k for m in members) // 2        # largest stamp
+        out = np.zeros((ny // k + 2 * half, nx // k + 2 * half))
+        oy, ox = self.y0 - half, self.x0 - half                    # detector pixel of out[0, 0]
+        for psf_k, wing, blend, wy, wx in members:
+            wy = np.broadcast_to(np.asarray(wy, dtype=float), (ny,))
+            wx = np.broadcast_to(np.asarray(wx, dtype=float), (nx,))
+            iy, ix = np.flatnonzero(wy), np.flatnonzero(wx)
+            if iy.size == 0 or ix.size == 0:
+                continue
+            r0, r1 = iy[0] // k * k, (iy[-1] // k + 1) * k          # whole detector pixels
+            c0, c1 = ix[0] // k * k, (ix[-1] // k + 1) * k
+            data = self.data[r0:r1, c0:c1] * wy[r0:r1, None] * wx[None, c0:c1]
+            part = Subgrid(data, self.y0 + r0 // k, self.x0 + c0 // k, k, 0.0)._convolve(
+                psf_k, wing, blend)
+            h, w = part.data.shape
+            out[part.y0 - oy:part.y0 - oy + h, part.x0 - ox:part.x0 - ox + w] += part.data
+        return Subgrid(out, oy, ox, 1, self.total_in)
+
+    def _convolve(self, psf_k, wing=None, blend=None):
+        """Convolve this sub-grid with one PSF and bin it to detector pixels (used by render).
+
+        `psf_k` is the PSF oversampled by the same k as this sub-grid. Polyphase
+        rendering: the sub-pixels at offset (p, q) inside their detector pixel all use
+        the same shifted stamp (render.unit_stamp), so data[p::k, q::k] is convolved
+        with it and the k*k results are summed. Identical to one add_star(floor_e=None)
+        per sub-pixel, at detector resolution only. No halo is drawn beyond the stamp
+        (as in render_extended). `wing`, `blend`: wing model and its precomputed
+        crossfade (render.wing_blend), as for add_star. Returns a Subgrid with k = 1
+        whose origin is shifted by half a stamp (the convolution's border); total_in is
+        passed through.
+        """
+        from scipy.signal import oaconvolve
+
+        from .render import unit_stamp, wing_blend
+
+        k = int(self.k)
+        if psf_k.shape[0] % k or psf_k.shape[0] != psf_k.shape[1]:
+            raise ValueError(f"PSF shape {psf_k.shape} is not square with a multiple of "
+                             f"k = {k} samples per side")
+        n_stamp = psf_k.shape[0] // k
+        if n_stamp % 2 == 0:
+            raise ValueError(f"PSF stamp must be odd, got {n_stamp} px")
+        half = n_stamp // 2
+        if wing is not None and blend is None:
+            blend = wing_blend(n_stamp, wing)
+        shift = (k - 1) // 2
+        out = None
+        for p in range(k):
+            for q in range(k):
+                stamp = unit_stamp(psf_k, q - shift, p - shift, k, wing, blend)
+                part = oaconvolve(np.asarray(self.data[p::k, q::k], dtype=float), stamp,
+                                  mode="full")
+                out = part if out is None else out + part
+        if wing is not None:
+            out = out / wing.flux_norm(float(half))
+        return Subgrid(out, self.y0 - half, self.x0 - half, 1, self.total_in)
 
 
 def pixel_scale_mas(wcs):

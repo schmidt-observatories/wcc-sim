@@ -129,7 +129,7 @@ def test_invalid_n_reads_raises(base_sim):
         )
 
 
-# -- unit_stamp / render_subgrid ----------------------------------------------- #
+# -- unit_stamp / Subgrid.render ----------------------------------------------- #
 
 def _moffat_psf(n_stamp, os_, beta=2.5, alpha_px=1.5):
     """Normalised Moffat PSF oversampled by os_ (centre in the middle sample)."""
@@ -173,9 +173,9 @@ def test_add_star_bit_identical_after_unit_stamp(use_wing):
 
 
 def _render_both(k, data, wing_on, y0=10, x0=10, n_stamp=15, canvas=64):
-    """render_subgrid vs one add_star per sub-pixel, on the same canvas."""
+    """Subgrid.render (one member, weights 1) vs one add_star per sub-pixel, on one canvas."""
     from wcc_sim.observation import WCCObservation
-    from wcc_sim.render import add_star, bin_oversampled, render_subgrid, wing_blend
+    from wcc_sim.render import add_star, bin_oversampled, wing_blend
     from wcc_sim.resample import Subgrid
     from wcc_sim.wings import fit_wing_model
 
@@ -183,7 +183,7 @@ def _render_both(k, data, wing_on, y0=10, x0=10, n_stamp=15, canvas=64):
     wing = fit_wing_model(bin_oversampled(psf, k)) if wing_on else None
     blend = wing_blend(n_stamp, wing) if wing_on else None
     sub = Subgrid(data, y0, x0, k, float(data.sum()))
-    out = render_subgrid(sub, psf, wing, blend)
+    out = sub.render([(psf, wing, blend, 1.0, 1.0)])
     fast = np.zeros((canvas, canvas))
     WCCObservation._add_cutout(fast, out)
     slow = np.zeros((canvas, canvas))
@@ -226,11 +226,55 @@ def test_render_subgrid_peak_lands_in_right_pixel():
 
 
 def test_render_subgrid_rejects_mismatched_psf():
-    from wcc_sim.render import render_subgrid
     from wcc_sim.resample import Subgrid
 
     sub = Subgrid(np.ones((9, 9)), 0, 0, 3, 81.0)
     with pytest.raises(ValueError, match="multiple of"):
-        render_subgrid(sub, _moffat_psf(7, 5))           # 35 samples, not / 3
+        sub.render([(_moffat_psf(7, 5), None, None, 1.0, 1.0)])     # 35 samples, not / 3
     with pytest.raises(ValueError, match="odd"):
-        render_subgrid(sub, _moffat_psf(14, 3))          # even stamp
+        sub.render([(_moffat_psf(14, 3), None, None, 1.0, 1.0)])    # even stamp
+
+
+def test_render_subgrid_is_deprecated_alias_of_subgrid_render():
+    from wcc_sim.render import render_subgrid
+    from wcc_sim.resample import Subgrid
+
+    data = np.random.default_rng(6).uniform(0.0, 1.0, (15, 15))
+    sub = Subgrid(data, 4, 6, 5, float(data.sum()))
+    psf = _moffat_psf(15, 5)
+    with pytest.warns(DeprecationWarning, match="Subgrid.render"):
+        old = render_subgrid(sub, psf)
+    new = sub.render([(psf, None, None, 1.0, 1.0)])
+    assert old[1:] == new[1:]
+    assert np.array_equal(old.data, new.data)
+
+
+def test_render_two_members_equals_add_star_with_mixed_psf():
+    """Two members with linear weights (one zero on part of the sub-grid, different
+    stamps) equal, per sub-pixel, sum_j add_star(w_j * flux, P_j), i.e. the mixed PSF
+    sum_j w_j P_j (each member on its own stamp, so np.roll wraps as in Subgrid.render)."""
+    from wcc_sim.observation import WCCObservation
+    from wcc_sim.render import add_star
+    from wcc_sim.resample import Subgrid
+
+    k, y0, x0, canvas = 3, 10, 12, 64
+    data = np.random.default_rng(7).uniform(0.0, 1.0, (24, 27))    # 8 x 9 px
+    p0 = _moffat_psf(15, k, alpha_px=1.2)
+    p1 = _moffat_psf(21, k, alpha_px=3.0)
+    wy1 = np.clip(np.linspace(-0.5, 1.0, data.shape[0]), 0.0, None)  # zero in the top rows
+    wx1 = np.linspace(0.2, 0.9, data.shape[1])
+    wy0 = 1.0 - wy1                                                 # wx0 scalar 1
+    sub = Subgrid(data, y0, x0, k, float(data.sum()))
+    out = sub.render([(p0, None, None, wy0, 1.0), (p1, None, None, wy1, wx1)])
+    fast = np.zeros((canvas, canvas))
+    WCCObservation._add_cutout(fast, out)
+    slow = np.zeros((canvas, canvas))
+    shift = (k - 1) // 2
+    for a, b in zip(*np.nonzero(data)):
+        x = x0 + b // k + (b % k - shift) / k
+        y = y0 + a // k + (a % k - shift) / k
+        add_star(slow, p0, x, y, wy0[a] * data[a, b], k)
+        add_star(slow, p1, x, y, wy1[a] * wx1[b] * data[a, b], k)
+    assert (out.y0, out.x0) == (y0 - 10, x0 - 10)                  # half of the 21-px stamp
+    assert out.k == 1 and out.total_in == sub.total_in
+    np.testing.assert_allclose(fast, slow, rtol=1e-10, atol=1e-12 * slow.max())
