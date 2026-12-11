@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- `WCCObservation(..., psf=None)` and `simulate_field(..., psf=None)` (last parameter)
+  accept a PSF object, any `wcc_etc` `PSFSource` such as `AiryPSF`, `DefocusPSF` or
+  `CustomPSF` (`TypeError` otherwise). `psf=` and `focus=` are mutually exclusive
+  (`ValueError`); without either, the sensorfilter's `sim.default_psf` is used. A PSF
+  with an attribute `sensorfilter` is refused on another sensorfilter. `focus=` is
+  unchanged (same results). New helpers in `wcc_sim.psf`: `resolve_psf`,
+  `check_psf_for`, `psf_focus`, `psf_key`, `has_wavelength_model`, `render_psf`.
+  `chromatic.effective_psf` and `effective_psf_for_spt` take a PSF object instead of a
+  focus value (a focus value 0, 1 or 2 is still accepted).
+- New `params` keys and FITS cards `psf_source`/`PSFSRC` (class of the PSF) and
+  `psf_key`/`PSFKEY` (`psf.psf_key`: the PSF's `cache_key()` with file paths reduced to
+  file names). `CHROMPSF` (`params["chromatic"]`) now records whether spectrum-weighted
+  PSFs were applied, not whether they were requested. `wcc_phot.check_model_psf` raises
+  `ValueError` when a frame's `PSFKEY` differs from the PSF rebuilt from `FOCUS`
+  (`render_model_psf`, and `run_photometry` with a model PSF); files without `PSFKEY`
+  pass.
+- A PSF can report its own default stamp size: `psf.default_stamp(psf, sim)` asks a
+  method `default_stamp_px(ctx)`, `ctx` being the `DetectorPSFContext` at detector pitch
+  (new helper `psf.detector_context`); the answer must be a positive odd integer
+  (`ValueError` otherwise). Without the method: 257 px for a `DefocusPSF`, 129 px for
+  any other PSF. An explicit `stamp_npix` still wins.
 - New classmethod `wcc_sim.DetectorFrame.from_sensor(sensorfilter, centre,
   offset_arcsec, pa, shape)` builds a detector frame (same arguments and result as
   `detector_frame`); `DetectorFrame` is now exported from `wcc_sim`.
